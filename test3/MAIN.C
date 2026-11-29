@@ -145,6 +145,7 @@ int main() {
     unsigned char __far *framebuf = (unsigned char __far *)MK_FP(0xA000, 0); //start of VRAM is mapped to 0xA000:0000 
     
     set_video_mode(0x13);   // 0x13 is VGA mode 320x200 256 colour 
+    print_far_pointer(framebuf);
     
     // Angled line, first quadrant
     draw_line(0, 0, 319, 51, 189, framebuf);
