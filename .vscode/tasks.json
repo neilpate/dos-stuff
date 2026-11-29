@@ -10,8 +10,13 @@
         "-ms",
         "-q",
         "-4",
-        "-ox",
+        // "-ox",
+        // "-ot",
+        // "-oh",
+        // "-ol+",
         "-d2",
+        "-hw",
+        "-zastd=c99",
         "${fileBasename}"
       ],
       "options": {
