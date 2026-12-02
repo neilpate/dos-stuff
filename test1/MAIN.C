@@ -1,10 +1,13 @@
+// Keyboard input via BIOS routines
+// Terminal cursor positioning
+// Simple Mode 13h VGA stuff using BIOS routines to set the pixels
+
 #include <stdio.h>
 #include <conio.h>
 #include <dos.h>
 #include <string.h>
 #include <stdlib.h>
 #include <bios.h>
-#include <time.h>
 
 typedef unsigned int uint;
 
@@ -28,9 +31,10 @@ void print(char* string)
         // And finally append the final termination character DOS wants
         buffer[length] = '$';
         
-        r.h.ah = 0x09;
+        r.h.ah = 0x09;      // Write string function
         r.x.dx = (unsigned) buffer;
-	    intdos(&r, &r);
+
+	    intdos(&r, &r);     // Calls INT 21h
         
         free(buffer);
         
@@ -48,7 +52,7 @@ void set_cursor_pos(unsigned char line, unsigned char col)
     r.h.dh = line; // Screen line
     r.h.dl = col; // Screen line
     
-    int86(0x10, &r, &r);
+    int86(0x10, &r, &r);    // 0x10 = video display functions
 }
 
 char get_pressed_key()
@@ -60,7 +64,7 @@ char get_pressed_key()
     r.h.ah = function;
     r.h.al = 0;
 
-    int86(0x16, &r, &r);
+    int86(0x16, &r, &r);    // 0x16 = keyboard functions
 
     return r.h.al;
 } 

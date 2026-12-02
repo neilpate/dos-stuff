@@ -1,3 +1,5 @@
+// Simple VGA graphics primitives
+
 #include <conio.h>
 #include <dos.h>
 #include <memory.h>
