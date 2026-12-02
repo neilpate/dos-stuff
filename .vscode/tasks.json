@@ -3,30 +3,29 @@
   "tasks": [
     {
       "label": "Build DOS with Watcom",
+      "detail": "Debug: full debug information, optimization disabled",
       "type": "process",
-      "command": "C:\\watcom\\binnt64\\wcl.exe",
+      "command": "C:\\WC19\\BINNT\\WCL.EXE",
       "args": [
         "-bt=dos",
         "-ms",
-        "-q",
         "-4",
-        // "-ox",
-        // "-ot",
-        // "-oh",
-        // "-ol+",
+        "-od",
         "-d2",
         "-hw",
-        "-zastd=c99",
+        "-za99",
+        "-fo=MAIN.OBJ",
+        "-fe=MAIN.EXE",
         "${fileBasename}"
       ],
       "options": {
         "cwd": "${fileDirname}",
         "env": {
-          "WATCOM": "C:\\WATCOM",
-          "PATH": "C:\\WATCOM\\BINNT64;C:\\WATCOM\\BINNT;${env:PATH}",
-          "INCLUDE": "C:\\WATCOM\\H;C:\\WATCOM\\H\\NT;C:\\WATCOM\\H\\NT\\DIRECTX;C:\\WATCOM\\H\\NT\\DDK;${env:INCLUDE}",
-          "EDPATH": "C:\\WATCOM\\EDDAT",
-          "WIPFC": "C:\\WATCOM\\WIPFC"
+          "WATCOM": "C:\\WC19",
+          "PATH": "C:\\WC19\\BINNT;${env:PATH}",
+          "INCLUDE": "C:\\WC19\\H",
+          "EDPATH": "C:\\WC19\\EDDAT",
+          "WIPFC": "C:\\WC19\\WIPFC"
         }
       },
       "problemMatcher": [],
@@ -34,6 +33,35 @@
         "kind": "build",
         "isDefault": true
       }
+    },
+    {
+      "label": "Build DOS with Watcom (Release)",
+      "detail": "Release: optimize for execution speed, no debug information",
+      "type": "process",
+      "command": "C:\\WC19\\BINNT\\WCL.EXE",
+      "args": [
+        "-bt=dos",
+        "-ms",
+        "-4",
+        "-ox",
+        "-ot",
+        "-za99",
+        "-fo=MAIN.OBJ",
+        "-fe=MAIN.EXE",
+        "${fileBasename}"
+      ],
+      "options": {
+        "cwd": "${fileDirname}",
+        "env": {
+          "WATCOM": "C:\\WC19",
+          "PATH": "C:\\WC19\\BINNT;${env:PATH}",
+          "INCLUDE": "C:\\WC19\\H",
+          "EDPATH": "C:\\WC19\\EDDAT",
+          "WIPFC": "C:\\WC19\\WIPFC"
+        }
+      },
+      "problemMatcher": [],
+      "group": "build"
     }
   ]
 }
