@@ -1,0 +1,47 @@
+CompileFlags:
+  Add:
+    - -xc
+    - --target=i386-unknown-none
+    - -nostdinc
+    - -isystem
+    - C:/dev/DOS/dos-stuff/.clangd-watcom
+    - -isystem
+    - C:/WC19/H
+    - -fms-extensions
+    - -Wno-ignored-attributes
+    - -Wno-unknown-pragmas
+    - -D_lrotl=_wc_lrotl
+    - -D_lrotr=_wc_lrotr
+    - -D_rotl=_wc_rotl
+    - -D_rotr=_wc_rotr
+    - -D__WATCOMC__=1300
+    - -D__DOS__
+    - -D_DOS
+    - -DMSDOS
+    - -D__X86__
+    - -D__I86__
+    - -DM_I86
+    - -D_M_I86
+    - -D_M_IX86=0
+    - -D__SMALL__
+    - -DM_I86SM
+    - -D_M_I86SM
+    - -D__far=
+    - -D_far=
+    - -Dfar=
+    - -D__near=
+    - -D_near=
+    - -Dnear=
+    - -D__huge=
+    - -D_huge=
+    - -Dhuge=
+    - -D__interrupt=
+    - -D_interrupt=
+    - -Dinterrupt=
+    - -D__watcall=
+    - -D__based(x)=
+    - -D__segment=unsigned short
+    - -D__self=
+  Remove:
+    - --target=*
+    - -I*

@@ -1,54 +1,29 @@
 # DOS experiments
 
-Each experiment lives in its own directory. To build a single-file C program:
+I'm learning DOS programming, mostly from PC Intern. Each folder is a separate experiment.
 
-1. Open this repository in VS Code and open the experiment's `.c` file.
-2. Press F5.
-3. Check the terminal for compiler output. `MAIN.EXE` and `MAIN.OBJ`
-   are written next to the source file. F5 builds only; it does not run the program.
+## Building
 
-F5 is configured in your VS Code user keyboard shortcuts for C files under
-`C:\dev\DOS\dos-stuff`. If you move the repository or use another machine,
-update or recreate that shortcut, or use Ctrl+Shift+B instead.
+Install Open Watcom 1.9 at `C:\WC19`. In VS Code, open the C file you want
+to build and press Ctrl+Shift+B. This writes `MAIN.EXE` and `MAIN.OBJ` beside
+the source; it doesn't run the program.
 
-The build requires Open Watcom 1.9 installed at `C:\WC19`, including
-`BINNT\WCL.EXE`. It targets 16-bit DOS with the small memory model and
-486 instructions. Two build tasks are available:
+Note: Open Watcom 2.0 seems to have some bug that stops a debugger from loading the source,
+so stick with 1.9 until that gets fixed.
 
-- **Build DOS with Watcom** (default): full Watcom-format debug information
-  (`-d2 -hw`), with optimization disabled (`-od`).
-- **Build DOS with Watcom (Release)**: maximum optimization (`-ox`), favoring
-  execution speed over size (`-ot`), without debug information.
+Two tasks are available:
 
-Use **Tasks: Run Task** from the Command Palette to choose either build.
-Use **Tasks: Configure Default Build Task** to change which one
-Ctrl+Shift+B runs. Both builds overwrite `MAIN.EXE` and `MAIN.OBJ` next to
-the active source file, so rebuild when switching modes.
+- **Build DOS with Watcom**: debugging enabled, optimization off (default).
+- **Build DOS with Watcom (Release)**: optimized for speed, no debug info.
 
-The `-za99` option enables
-Watcom 1.9's C99 mode; this is not complete C99 compliance.
-The task uses the active file, so keep
-that file selected when starting the build. Ctrl+Shift+B also runs the build.
-For experiments with multiple source files or different build options, add an
-appropriate separate build task.
-
-The installed clangd extension uses the parent `C:\dev\DOS\.clangd`
-configuration, which points to `C:\WC19\H`, rather than the Microsoft
-C/C++ configuration. After changing header paths, run
-**clangd: Restart language server** from the Command Palette.
-This parent configuration also applies to other projects under `C:\dev\DOS`.
-
-The Microsoft C/C++ IntelliSense configuration also uses the WC19 DOS headers and C99 mode.
-Its configuration defines DOS target macros and hides Watcom-specific
-pointer qualifiers and calling conventions from the editor parser only;
-these definitions do not affect compilation. IntelliSense approximates
-the target with a 32-bit parser, so 16-bit type sizes and extensions such
-as the `MK_FP` macro may still produce inaccurate editor diagnostics.
-
-## Note on AI use
-In an attempt to maximimise learning, all the code in this repo is hand written, with as little AI assistance as possible.
-
-I am trying to get as much information as I can out of the book PC Intern, but when I have questions (which is often) I have used AI as a source of knowlege.
+Choose one with **Tasks: Run Task**, or change the default with
+**Tasks: Configure Default Build Task**. They overwrite the same files,
+so rebuild when switching.
 
 
+## AI use
+
+I write the experiment code by hand. I use AI for explanations and help
+when I'm stuck, rather than having it write the programs for me. AI also helps configuring tools and
+figuring out strange compiler flags and stuff I don't really ever need to know.
 
