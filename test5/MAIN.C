@@ -3,6 +3,7 @@
 
 
 #include <dos.h>
+#include <conio.h>
 
 typedef unsigned char BYTE;
 
@@ -14,8 +15,6 @@ int main() {
 
     // First byte is the character
     // Second byte is the attributes (foreground colour, background colour, blinking etc)
-
-
     textbuf[0] = 'N';
     textbuf[1] = 9 | 0x80; //Light blue, blinking (top bit)
 
@@ -28,6 +27,7 @@ int main() {
     textbuf[6] = 'l';
     textbuf[7] = 0x0C; //Light red
 
+    getch();
 
     return 0;
 }
