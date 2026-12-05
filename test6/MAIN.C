@@ -98,20 +98,25 @@ void sb_get_version(uint base_address, BYTE* major, BYTE* minor)
     *minor = inp(base_address + 0x0A);
 }
 
-void sb_get_copyright(uint base_address, char* messasge)
+void sb_get_copyright(uint base_address, char message[])
 {
     
-    dsp_write(base_address,0xE3); // 0xE3 is read DSP copyright string command
+    dsp_write(base_address,0xE3); // 0xE3 is read DSP copyright string command, only available on >= SB16
 
-    wait_for_ready_for_read(base_address);
-    *messasge = inp(base_address + 0x0A);
-    // wait_for_ready_for_read(base_address);
-    // *minor = inp(base_address + 0x0A);
+    // We know the Creative Labs string will be 44 characters and have been sure to size message accordingly
+    // This is not robust code though!
+
+    for (int i = 0; i < 44; i++){
+        wait_for_ready_for_read(base_address);
+        message[i] = inp(base_address + 0x0A);;
+    }
+    message[44] = '\0'; // Append the null byte to terminate the string 
 }
 
 void sb_enable_diagnostic_sine_generator(uint base_address)
 {
-    dsp_write(base_address, 0xD1);
+    // This does not seem to be implemented in DOSBOX-x
+    
     dsp_write(base_address, 0xF0);
 }
 
@@ -139,14 +144,17 @@ int main() {
     {
         printf("Soundblaster initialised\n");
         BYTE major, minor;
+
         sb_get_version(base_address, &major, &minor);
         printf("DSP version: %d.%d\n", major, minor);
-        // sb_enable_diagnostic_sine_generator(base_address);
-        // getch();
 
-        char message;
-        sb_get_copyright(base_address, &message);
-        printf("Copyright: %c\n", message);
+        char message[45];
+        sb_get_copyright(base_address, message);
+        printf("Copyright: %s\n", message);
+
+        sb_enable_diagnostic_sine_generator(base_address);
+        getch();
+
     }
     else
         printf("Soundblaster not detected");
