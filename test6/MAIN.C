@@ -158,6 +158,4 @@ int main() {
     }
     else
         printf("Soundblaster not detected");
-
-    
 }
