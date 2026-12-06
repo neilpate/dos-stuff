@@ -23,6 +23,9 @@ struct mouse_state
 volatile struct mouse_state mouse_state;
 
 #pragma aux mouse_event_callback parm [ax] [bx] [cx] [dx]
+// This pragma is a special compiler directive to cause the AX, BX, CX and DX registers to be "passed in" to the callback
+// We have to do this as inside the callback there is no guarantee that those registers would not have already been overwritten
+
 void __loadds __far mouse_event_callback (uint event, uint buttons, uint x, uint y)
 {
     // AX contains a bit mask identifying which event has occurred (it is encoded in the same format as described for CX, above).
@@ -45,28 +48,29 @@ void __loadds __far mouse_event_callback (uint event, uint buttons, uint x, uint
     // SI distance of last horizontal motion (mickeys: <0=left; >0=right)
     // DI distance of last vertical motion (mickeys: <0=upward, >0=down)
 
-    mouse_state.changed = true;
-
-    if ((event & 0x01) == 1) 
+    
+    if ((event & 0x01) == 1)    // Mouse move
     {
         mouse_state.x_pos = x;
         mouse_state.y_pos = y;
     }
-
-    if ((event & 0x02) == 2) 
-        mouse_state.left_button_pressed = true;
     
-    if ((event & 0x04) == 4) 
+    if ((event & 0x02) == 2)    // Left button pressed
+        mouse_state.left_button_pressed = true;
+
+    if ((event & 0x04) == 4)    // Left buton released
         mouse_state.left_button_pressed = false;
 
-    return;
+mouse_state.changed = true;
+
+return;
 }
 
-bool set_event_handler(void _far *mouse_event_callback)
+void set_event_handler(void _far *mouse_event_callback)
 {
     union REGS r;
     struct SREGS s;
-
+    
     uint function = 0x000C; // Set mouse event handler 
     
     r.x.ax = function;  
@@ -113,7 +117,7 @@ bool check_for_mouse_driver()
     return mouse_driver_installed;
 }
 
-bool show_cursor()
+void show_cursor()
 {
     union REGS r;
     
@@ -132,7 +136,7 @@ int main()
         return -1;
 
     set_event_handler(mouse_event_callback);
-    show_cursor();
+    // show_cursor();
 
     printf("Press q to quit\n");
 
@@ -150,10 +154,18 @@ int main()
         {
             if (mouse_state.changed)
             {
+                
+                // Introduce a critical section while we take a copy of the mouse state, so we are
+                // guaranteed to have an atomic update
+                _disable();
+                struct mouse_state snapshot;
+                snapshot = mouse_state;     // This copy operation cannot be interrupted as interrupts are disabled
                 mouse_state.changed = false;
-                printf("Mouse down: %b\n", mouse_state.left_button_pressed);
-                printf("Mouse x: %d\n", mouse_state.x_pos);
-                printf("Mouse y: %d\n", mouse_state.y_pos);
+                _enable();
+                
+                printf("Mouse down: %d\n", snapshot.left_button_pressed);
+                printf("Mouse x: %d\n", snapshot.x_pos);
+                printf("Mouse y: %d\n", snapshot.y_pos);
 
             }
         }
