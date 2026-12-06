@@ -38,6 +38,7 @@ CompileFlags:
     - -D__interrupt=
     - -D_interrupt=
     - -Dinterrupt=
+    - -D__loadds=
     - -D__watcall=
     - -D__based(x)=
     - -D__segment=unsigned short
