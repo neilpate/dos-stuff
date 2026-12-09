@@ -67,7 +67,7 @@ static BYTE dsp_read(uint base_address)
 }
 
 
-void sb_reset(uint base_address)
+void reset(uint base_address)
 {
     outp(base_address + 0x06, 1);  // Write 1 to DSP reset port (2x6h)
     delay(1);   // DSP might take several hundred us to initialise
@@ -75,7 +75,7 @@ void sb_reset(uint base_address)
 
 }
 
-bool sb_detect(uint base_address)
+bool detect(uint base_address)
 {
     BYTE status = inp(base_address + 0x0E); // 2xEh is read buffer status
     
@@ -124,14 +124,14 @@ int main() {
     parse_blaster(&base_address);
 
     
-    sb_reset(base_address);
+    reset(base_address);
     
     int retries = 0;
     bool detected = false;
     while (!detected)
     {
         delay(1);
-        detected = sb_detect(base_address);
+        detected = detect(base_address);
         
         if (retries++ > 100)
             break;
