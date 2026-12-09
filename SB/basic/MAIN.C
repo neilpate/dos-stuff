@@ -40,7 +40,8 @@ static void wait_for_ready_for_command(uint base_address)
     // printf("Ready for command\n");
 }
 
-static void wait_for_ready_for_read(uint base_address)
+
+void wait_for_ready_for_read(uint base_address)
 {
     uint read_buffer_status_address = base_address + 0x0E;
     
@@ -57,6 +58,12 @@ static void dsp_write(uint base_address, BYTE data)
 {
     wait_for_ready_for_command(base_address);
     outp(base_address + 0x0C, data);    // 0x0C is write register
+}
+
+static BYTE dsp_read(uint base_address)
+{
+    wait_for_ready_for_read(base_address);
+    return inp(base_address + 0x0A);
 }
 
 
@@ -92,10 +99,8 @@ void sb_get_version(uint base_address, BYTE* major, BYTE* minor)
     
     dsp_write(base_address,0xE1); // 0xE1 is read DSP version command
 
-    wait_for_ready_for_read(base_address);
-    *major = inp(base_address + 0x0A);
-    wait_for_ready_for_read(base_address);
-    *minor = inp(base_address + 0x0A);
+    *major = dsp_read(base_address);
+    *minor = dsp_read(base_address);
 }
 
 void sb_get_copyright(uint base_address, char message[])
@@ -107,17 +112,9 @@ void sb_get_copyright(uint base_address, char message[])
     // This is not robust code though!
 
     for (int i = 0; i < 44; i++){
-        wait_for_ready_for_read(base_address);
-        message[i] = inp(base_address + 0x0A);;
+        message[i] = dsp_read(base_address);
     }
     message[44] = '\0'; // Append the null byte to terminate the string 
-}
-
-void sb_enable_diagnostic_sine_generator(uint base_address)
-{
-    // This does not seem to be implemented in DOSBOX-x
-    
-    dsp_write(base_address, 0xF0);
 }
 
 int main() {
@@ -152,8 +149,7 @@ int main() {
         sb_get_copyright(base_address, message);
         printf("Copyright: %s\n", message);
 
-        sb_enable_diagnostic_sine_generator(base_address);
-        getch();
+      
 
     }
     else
