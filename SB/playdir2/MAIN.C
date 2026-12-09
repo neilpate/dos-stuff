@@ -280,7 +280,7 @@ void sb_get_copyright(uint base_address, char message[])
     message[44] = '\0'; // Append the null byte to terminate the string 
 }
 
-void sb_play_mono_direct(uint base_address, BYTE far* wave, uint samples)
+void sb_play_mono_direct_sine(uint base_address, BYTE far* wave, uint samples)
 {
     wait_for_count_increment(); // The first wait is likely to be shorter, so just wait before starting
     
@@ -311,7 +311,7 @@ bool sb_play_wave(uint base_address, char* filename)
     
     BYTE far* wave = load_wave(filename);
     setup_pit(sample_rate_hz);    // The rate of the "kingsv.wav" is 4000 Samples/s
-    sb_play_mono_direct(base_address, wave, audio_length_samples);
+    sb_play_mono_direct_sine(base_address, wave, audio_length_samples);
 
     free(wave);
 

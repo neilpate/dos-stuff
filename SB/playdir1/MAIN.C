@@ -166,7 +166,7 @@ void wait_s(double seconds, double nops_per_s, int sine_table_index)
 
 }
 
-void sb_play_mono_direct(uint base_address, double duration_s)
+void sb_play_mono_direct_sine(uint base_address, double duration_s)
 {
     double sine_freq = 350;
     double playback_freq = 10000; 
@@ -270,7 +270,7 @@ int main() {
         sb_get_copyright(base_address, message);
         // printf("Copyright: %s\n", message);
 
-        sb_play_mono_direct(base_address, 1.0);
+        sb_play_mono_direct_sine(base_address, 1.0);
 
       
 
