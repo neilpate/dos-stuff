@@ -1,5 +1,6 @@
 // Simple Soundblaster routine to play a sin wave using direct sample write
 // Uses the PIT to get accurate timing
+// Two methods are implemented, one doing the sin calculation for every sample and the other using a premade sine table
 
 #include <DOS.H>
 #include <dos.h>
@@ -24,12 +25,8 @@ BYTE * generate_sine_table(uint number_of_samples)
     BYTE* samples = malloc(number_of_samples);
     
     for (int i = 0; i < number_of_samples; i++)
-    {
         samples[i] = (sin( TWOPI* (double) i/ number_of_samples))*127 + 127; 
-        // printf("%d\n", samples[i]);
-        // get
-    }
-
+   
     return samples;
 }
 
@@ -163,17 +160,21 @@ bool detect_hardware(uint base_address)
 
 }
 
-void wait_for_count_increment()
+unsigned long wait_for_count_increment()
 {
     volatile unsigned long far *timer_count = (unsigned long far *)MK_FP(0x040, 0x6C); //BIOS timer tick counter
     unsigned long initial_value = *timer_count;
-    
+    unsigned long current_value;
+
     // Loop until the value changes. 
     // This will likely be a shorter wait the first iteration, but we will just wait once before starting
 
     while (true)
-        if (*timer_count != initial_value)
-            break;
+    {
+        current_value = *timer_count;   // Read the counter from memory
+        if (current_value != initial_value)
+            return current_value;
+    }
 }
 
 bool detect_with_retries(uint base_address)
@@ -218,24 +219,62 @@ void sb_get_copyright(uint base_address, char message[])
     message[44] = '\0'; // Append the null byte to terminate the string 
 }
 
-void sb_play_mono_direct_sine(uint base_address, BYTE far* wave, uint samples_in_wave, uint frequency, uint duration_s)
+void sb_play_mono_direct_sine(uint base_address, uint sample_frequency_hz, uint desired_frequency_hz, uint duration_s)
 {
-    unsigned long sampling_frequency = 10000;
-    unsigned long total_samples = sampling_frequency * duration_s; 
+    unsigned long total_samples = sample_frequency_hz * duration_s; 
     
-    float f_times_two_pi_div_n = (float) frequency * TWOPI / sampling_frequency;
+    float ratio = (float) desired_frequency_hz * TWOPI / sample_frequency_hz;
     
+    double phase = 0;   // Accumulating the phase means slightly less maths each iteration
+
+    setup_pit(sample_frequency_hz);    
     wait_for_count_increment(); // The first wait is likely to be shorter, so just wait before starting
     for (unsigned long i = 0; i < total_samples; i++)
     {
-        // BYTE sample = wave[(i*10) % samples_in_wave];   // The wave contains one cycle
         
-        BYTE sample = (sin( i * f_times_two_pi_div_n))*127 + 127;
-        
+        BYTE sample = sin(phase ) * 127 + 127;   // This works, but is a bit glitchy
         play_direct_mode(base_address, sample);
-        // printf("%lu %d\n", i, sample);
+        phase += ratio;
+
         wait_for_count_increment();
     }
+}
+
+void sb_play_mono_direct_sine_using_table(uint base_address, uint sample_frequency_hz, uint desired_frequency_hz, uint duration_s)
+{
+    uint sine_table_length = 1000;
+
+    BYTE* sine_table = generate_sine_table(sine_table_length);    
+
+    unsigned long total_samples = sample_frequency_hz * duration_s; 
+
+    // stride is the offset between samples for the desired sampling frequency
+    // For example: if we have a desired frequency 1/10th of the sampling frequency we take every 10th sample
+    // or, if we want 1 Hz we take every sample 
+    uint stride = (uint) ((float) sine_table_length * desired_frequency_hz/ sample_frequency_hz);
+    
+    uint sine_table_index = 0;
+    
+    setup_pit(sample_frequency_hz);    
+    unsigned long last_timer = wait_for_count_increment(); // The first wait is likely to be shorter, so just wait before starting
+    for (unsigned long i = 0; i < total_samples; i++)
+    {
+        BYTE sample = sine_table[sine_table_index];
+        
+        play_direct_mode(base_address, sample);
+        sine_table_index += stride;
+        sine_table_index = sine_table_index % sine_table_length;  // Index can only ever go up to the size of the table,
+                                            // So we have to wrap it when it reaches there
+        unsigned long current_timer = wait_for_count_increment();
+
+        if ((last_timer + 1) != current_timer)
+        {
+            printf("Timer mismatch! Last: %lu Current: %lu", last_timer, current_timer);
+        }
+
+        last_timer = current_timer;
+    }
+    free(sine_table);
 }
 
 
@@ -246,15 +285,15 @@ bool sb_init(uint *base_address)
     return detect_with_retries(*base_address);
 }
 
-bool sb_play_sine(uint base_address, uint frequency, uint duration_s)
+void sb_play_sine(uint base_address, uint frequency, uint duration_s)
 {
-    BYTE* wave = generate_sine_table(1000);    // sine_table contains 1000 samples
+    uint sampling_frequency = 8000;
 
-    setup_pit(10000);    
-    sb_play_mono_direct_sine(base_address, wave, 1000, frequency,  duration_s);
-
-    free(wave);
-
+    printf("Playing using direct sine calculation\n");
+    sb_play_mono_direct_sine(base_address, sampling_frequency, frequency,  duration_s);
+    
+    printf("Playing using pre-calculated sine wave\n");
+    sb_play_mono_direct_sine_using_table(base_address, sampling_frequency, frequency,  duration_s);
 }
 
 int main() 
