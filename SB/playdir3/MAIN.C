@@ -219,7 +219,7 @@ void sb_get_copyright(uint base_address, char message[])
     message[44] = '\0'; // Append the null byte to terminate the string 
 }
 
-void sb_play_mono_direct_sine(uint base_address, uint sample_frequency_hz, uint desired_frequency_hz, uint duration_s)
+void sb_play_mono_direct(uint base_address, uint sample_frequency_hz, uint desired_frequency_hz, uint duration_s)
 {
     unsigned long total_samples = sample_frequency_hz * duration_s; 
     
@@ -290,7 +290,7 @@ void sb_play_sine(uint base_address, uint frequency, uint duration_s)
     uint sampling_frequency = 8000;
 
     printf("Playing using direct sine calculation\n");
-    sb_play_mono_direct_sine(base_address, sampling_frequency, frequency,  duration_s);
+    sb_play_mono_direct(base_address, sampling_frequency, frequency,  duration_s);
     
     printf("Playing using pre-calculated sine wave\n");
     sb_play_mono_direct_sine_using_table(base_address, sampling_frequency, frequency,  duration_s);

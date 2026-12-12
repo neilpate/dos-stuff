@@ -104,8 +104,12 @@ static void wait_for_ready_for_command(uint base_address)
     // printf("Ready for command\n");
 }
 
-BYTE far* load_wave(char * filename)
+BYTE far* read_wav_data(char * filename)
 {
+    // Note in this routine we use a far pointer to the data
+    // The normal c library cannot handle this, so we use the WATCOM routines (_dos_open, _dos_read etc)
+    // We use _fmalloc which will search the heap for a segment with a large enough contiguous block
+    
     unsigned int bytes_read; 
     int handle;
     
@@ -116,7 +120,7 @@ BYTE far* load_wave(char * filename)
     _dos_read(handle, &audio_length_bytes,  4, &bytes_read);
 
     // Now we know how much data there is we can allocate memory
-    BYTE far *buffer = _fmalloc(audio_length_bytes);
+    BYTE far *buffer = _fmalloc(audio_length_bytes);    // Note this could fail, should probaby be more careful with the error handling here
     // And then read the rest of the data, it starts immediately after the length
     _dos_read(handle, buffer,  audio_length_bytes, &bytes_read);
 
@@ -126,7 +130,7 @@ BYTE far* load_wave(char * filename)
         
 }
     
-bool read_wav_data(char* filename, unsigned long* audio_length_samples, unsigned long* sample_rate_hz)
+bool read_wav_header(char* filename, unsigned long* audio_length_samples, unsigned long* sample_rate_hz)
 {
 /*
     * Basic PCM WAV header (44 bytes):
@@ -280,7 +284,7 @@ void sb_get_copyright(uint base_address, char message[])
     message[44] = '\0'; // Append the null byte to terminate the string 
 }
 
-void sb_play_mono_direct_sine(uint base_address, BYTE far* wave, uint samples)
+void sb_play_mono_direct(uint base_address, BYTE far* wave, uint samples)
 {
     wait_for_count_increment(); // The first wait is likely to be shorter, so just wait before starting
     
@@ -304,14 +308,14 @@ bool sb_play_wave(uint base_address, char* filename)
 {
     unsigned long audio_length_samples, sample_rate_hz;
 
-    read_wav_data(filename, &audio_length_samples, &sample_rate_hz);
+    read_wav_header(filename, &audio_length_samples, &sample_rate_hz);
 
     printf("Sample rate %lu [Hz]\n", sample_rate_hz);
     printf("File length %lu [samples]\n", audio_length_samples);
     
-    BYTE far* wave = load_wave(filename);
-    setup_pit(sample_rate_hz);    // The rate of the "kingsv.wav" is 4000 Samples/s
-    sb_play_mono_direct_sine(base_address, wave, audio_length_samples);
+    BYTE far* wave = read_wav_data(filename);
+    setup_pit(sample_rate_hz);    // The rate of the "kingsv.wav" is 4000 Samples/s, but this is read out of the .wav
+    sb_play_mono_direct(base_address, wave, audio_length_samples);
 
     free(wave);
 

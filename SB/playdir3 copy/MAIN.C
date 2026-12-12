@@ -1,5 +1,6 @@
-// Simple Soundblaster routine to play a wave using direct sample write
+// Simple Soundblaster routine to play a sin wave using direct sample write
 // Uses the PIT to get accurate timing
+// Two methods are implemented, one doing the sin calculation for every sample and the other using a premade sine table
 
 #include <DOS.H>
 #include <dos.h>
@@ -19,16 +20,14 @@ typedef unsigned int uint;
 
 const double TWOPI = 6.28318530718;
 
-static BYTE SINETABLE[1000];
-
-static double direct_writes_per_second = 26392.1879;
-
-static void generate_sine_table()
+BYTE * generate_sine_table(uint number_of_samples)
 {
-    for (int i = 0; i < 1000; i++)
-    {
-        SINETABLE[i] = (sin( (double) TWOPI* i/ 1000))*128 + 128; 
-    }
+    BYTE* samples = malloc(number_of_samples);
+    
+    for (int i = 0; i < number_of_samples; i++)
+        samples[i] = (sin( TWOPI* (double) i/ number_of_samples))*127 + 127; 
+   
+    return samples;
 }
 
 void setup_pit(long output_frequency_hz)
@@ -104,70 +103,6 @@ static void wait_for_ready_for_command(uint base_address)
     // printf("Ready for command\n");
 }
 
-BYTE far* load_wave(char * filename)
-{
-    unsigned int bytes_read; 
-    int handle;
-    
-    _dos_open(filename, O_RDONLY, &handle);
-    lseek(handle, 40, SEEK_SET);    // Skip to audio length (offset 40 bytes )
-    
-    unsigned long audio_length_bytes;
-    _dos_read(handle, &audio_length_bytes,  4, &bytes_read);
-
-    // Now we know how much data there is we can allocate memory
-    BYTE far *buffer = _fmalloc(audio_length_bytes);
-    // And then read the rest of the data, it starts immediately after the length
-    _dos_read(handle, buffer,  audio_length_bytes, &bytes_read);
-
-    _dos_close(handle);
-    
-    return buffer;
-        
-}
-    
-bool read_wav_data(char* filename, unsigned long* audio_length_samples, unsigned long* sample_rate_hz)
-{
-/*
-    * Basic PCM WAV header (44 bytes):
-    *
-    * Offset  Size  Description
-    * ------  ----  ---------------------------------------------
-    *   0       4   "RIFF"
-    *   4       4   File size minus 8
-    *   8       4   "WAVE"
-    *  12       4   "fmt " (includes trailing space)
-    *  16       4   Format chunk size (16 for basic PCM)
-    *  20       2   Audio format (1 = integer PCM)
-    *  22       2   Channels (1 = mono, 2 = stereo)
-    *  24       4   Sample rate in Hz
-    *  28       4   Byte rate (sample rate * block alignment)
-    *  32       2   Block alignment (channels * bits per sample / 8)
-    *  34       2   Bits per sample
-    *  36       4   "data"
-    *  40       4   Audio data size in bytes
-    *  44       ... Audio samples
-    *
-    * All offsets and sizes are in bytes; numbers are little-endian.
-    * 8-bit PCM samples are unsigned; 16-bit PCM samples are signed.
-    * Extra chunks can change offsets: 44 bytes is not guaranteed.
-    */
-
-    FILE* f = fopen(filename, "rb");
-
-    // Sample rate
-    fseek(f, 24, SEEK_SET );    // seek to start of sample rate (24 bytes into the file)
-    fread(sample_rate_hz, 4, 1, f);
-    
-    // Audio size bytes
-    fseek(f, 40, SEEK_SET );    // seek to start of audio data size (40 bytes into the file)
-    fread(audio_length_samples, 4, 1, f);
-
-    fclose(f);
-
-    return true;
-}
-
 void wait_for_ready_for_read(uint base_address)
 {
     uint read_buffer_status_address = base_address + 0x0E;
@@ -225,17 +160,21 @@ bool detect_hardware(uint base_address)
 
 }
 
-void wait_for_count_increment()
+unsigned long wait_for_count_increment()
 {
     volatile unsigned long far *timer_count = (unsigned long far *)MK_FP(0x040, 0x6C); //BIOS timer tick counter
     unsigned long initial_value = *timer_count;
-    
+    unsigned long current_value;
+
     // Loop until the value changes. 
     // This will likely be a shorter wait the first iteration, but we will just wait once before starting
 
     while (true)
-        if (*timer_count != initial_value)
-            break;
+    {
+        current_value = *timer_count;   // Read the counter from memory
+        if (current_value != initial_value)
+            return current_value;
+    }
 }
 
 bool detect_with_retries(uint base_address)
@@ -280,16 +219,62 @@ void sb_get_copyright(uint base_address, char message[])
     message[44] = '\0'; // Append the null byte to terminate the string 
 }
 
-void sb_play_mono_direct_sine(uint base_address, BYTE far* wave, uint samples)
+void sb_play_mono_direct(uint base_address, uint sample_frequency_hz, uint desired_frequency_hz, uint duration_s)
 {
-    wait_for_count_increment(); // The first wait is likely to be shorter, so just wait before starting
+    unsigned long total_samples = sample_frequency_hz * duration_s; 
     
-    for (unsigned long i = 0; i < samples; i++)
+    float ratio = (float) desired_frequency_hz * TWOPI / sample_frequency_hz;
+    
+    double phase = 0;   // Accumulating the phase means slightly less maths each iteration
+
+    setup_pit(sample_frequency_hz);    
+    wait_for_count_increment(); // The first wait is likely to be shorter, so just wait before starting
+    for (unsigned long i = 0; i < total_samples; i++)
     {
-        BYTE sample = wave[i];
+        
+        BYTE sample = sin(phase ) * 127 + 127;   // This works, but is a bit glitchy
         play_direct_mode(base_address, sample);
+        phase += ratio;
+
         wait_for_count_increment();
     }
+}
+
+void sb_play_mono_direct_sine_using_table(uint base_address, uint sample_frequency_hz, uint desired_frequency_hz, uint duration_s)
+{
+    uint sine_table_length = 1000;
+
+    BYTE* sine_table = generate_sine_table(sine_table_length);    
+
+    unsigned long total_samples = sample_frequency_hz * duration_s; 
+
+    // stride is the offset between samples for the desired sampling frequency
+    // For example: if we have a desired frequency 1/10th of the sampling frequency we take every 10th sample
+    // or, if we want 1 Hz we take every sample 
+    uint stride = (uint) ((float) sine_table_length * desired_frequency_hz/ sample_frequency_hz);
+    
+    uint sine_table_index = 0;
+    
+    setup_pit(sample_frequency_hz);    
+    unsigned long last_timer = wait_for_count_increment(); // The first wait is likely to be shorter, so just wait before starting
+    for (unsigned long i = 0; i < total_samples; i++)
+    {
+        BYTE sample = sine_table[sine_table_index];
+        
+        play_direct_mode(base_address, sample);
+        sine_table_index += stride;
+        sine_table_index = sine_table_index % sine_table_length;  // Index can only ever go up to the size of the table,
+                                            // So we have to wrap it when it reaches there
+        unsigned long current_timer = wait_for_count_increment();
+
+        if ((last_timer + 1) != current_timer)
+        {
+            printf("Timer mismatch! Last: %lu Current: %lu", last_timer, current_timer);
+        }
+
+        last_timer = current_timer;
+    }
+    free(sine_table);
 }
 
 
@@ -300,33 +285,22 @@ bool sb_init(uint *base_address)
     return detect_with_retries(*base_address);
 }
 
-bool sb_play_wave(uint base_address, char* filename)
+void sb_play_sine(uint base_address, uint frequency, uint duration_s)
 {
-    unsigned long audio_length_samples, sample_rate_hz;
+    uint sampling_frequency = 8000;
 
-    read_wav_data(filename, &audio_length_samples, &sample_rate_hz);
-
-    printf("Sample rate %lu [Hz]\n", sample_rate_hz);
-    printf("File length %lu [samples]\n", audio_length_samples);
+    printf("Playing using direct sine calculation\n");
+    sb_play_mono_direct(base_address, sampling_frequency, frequency,  duration_s);
     
-    BYTE far* wave = load_wave(filename);
-    setup_pit(sample_rate_hz);    // The rate of the "kingsv.wav" is 4000 Samples/s
-    sb_play_mono_direct_sine(base_address, wave, audio_length_samples);
-
-    free(wave);
-
-}
-
-bool sb_play_sine(uint base_address, float frequency, float duration_s)
-{
-    // generate_sine_table();
+    printf("Playing using pre-calculated sine wave\n");
+    sb_play_mono_direct_sine_using_table(base_address, sampling_frequency, frequency,  duration_s);
 }
 
 int main() 
 {
     uint base_address;
     if (sb_init(&base_address))
-        sb_play_wave(base_address, "kingsv.wav");
+        sb_play_sine(base_address, 500, 5);
     else 
         printf("Soundblaster not detected");
 }
