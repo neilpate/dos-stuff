@@ -6,7 +6,6 @@
 #include <conio.h>
 #include <i86.h>
 #include <io.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <STDBOOL.H>
@@ -16,20 +15,6 @@
 
 typedef unsigned char BYTE;
 typedef unsigned int uint;
-
-const double TWOPI = 6.28318530718;
-
-static BYTE SINETABLE[1000];
-
-static double direct_writes_per_second = 26392.1879;
-
-static void generate_sine_table()
-{
-    for (int i = 0; i < 1000; i++)
-    {
-        SINETABLE[i] = (sin( (double) TWOPI* i/ 1000))*128 + 128; 
-    }
-}
 
 void setup_pit(long output_frequency_hz)
 {
@@ -317,13 +302,8 @@ bool sb_play_wave(uint base_address, char* filename)
     setup_pit(sample_rate_hz);    // The rate of the "kingsv.wav" is 4000 Samples/s, but this is read out of the .wav
     sb_play_mono_direct(base_address, wave, audio_length_samples);
 
-    free(wave);
+    _ffree(wave);   //wave is a far pointer, so we cannot just free it with free()
 
-}
-
-bool sb_play_sine(uint base_address, float frequency, float duration_s)
-{
-    // generate_sine_table();
 }
 
 int main() 
