@@ -17,6 +17,48 @@
 typedef unsigned char BYTE;
 typedef unsigned int uint;
 
+// Sound Blaster DSP I/O port offsets
+#define DSP_RESET 0x6
+#define DSP_READ 0xA
+#define DSP_WRITE 0xC
+#define DSP_WRITE_STATUS 0xC
+#define DSP_READ_STATUS 0xE
+
+// Sound Blaster DSP commands.
+#define DSP_PLAY_DIRECT 0x10
+#define DSP_DMA_DAC 0x14
+#define DSP_DIRECT_ADC 0x20
+#define DSP_SET_TIME_CONSTANT 0x40
+#define DSP_HALT_DMA 0xD0
+#define DSP_ENABLE_SPEAKER 0xD1
+#define DSP_DISABLE_SPEAKER 0xD3
+
+// Macros return upper or lower byte of a word.
+#define HIGH(val) ((val) >> 8)
+#define LOW(val) ((val) & 0xFF)
+
+// DMA controller registers and register bits.
+#define DMA_MASK 0x0A
+#define DMA_MASK_SET 0x04
+#define DMA_MASK_CLEAR 0x00
+#define DMA_MODE 0x0B
+#define DMA_MODE_READ 0x08
+#define DMA_MODE_WRITE 0x04
+#define DMA_MODE_SINGLE 0x40
+#define DMA_MODE_AUTO 0x10
+#define DMA_CLEAR 0x0C
+
+// DMA controller macros to calculate address and length for a channel.
+#define DMA_ADDRESS(channel) ((channel) * 2)
+#define DMA_LENGTH(channel) ((channel) * 2 + 1)
+
+// Macros calculate the linear address and page of a far pointer.
+#define LINEAR_ADDRESS(val) (((unsigned long)FP_SEG(val) << 4) + (unsigned long)FP_OFF(val))
+#define PAGE(val) (LINEAR_ADDRESS(val) >> 16)
+
+// Flag set by interrupt service routine when interrupt gets handled.
+volatile int interrupt_detected;
+
 static int parse_blaster(uint *base_address, BYTE* irq, BYTE* dma)
 {
     char *blaster = getenv("BLASTER");
@@ -44,7 +86,7 @@ static int parse_blaster(uint *base_address, BYTE* irq, BYTE* dma)
 
 static void wait_for_ready_for_command(uint base_address)
 {
-    uint write_buffer_status_address = base_address + 0x0C;
+    uint write_buffer_status_address = base_address + DSP_WRITE;
     
     bool ready = false;
     while (!ready)
@@ -58,7 +100,7 @@ static void wait_for_ready_for_command(uint base_address)
 
 void wait_for_ready_for_read(uint base_address)
 {
-    uint read_buffer_status_address = base_address + 0x0E;
+    uint read_buffer_status_address = base_address + DSP_READ_STATUS;
     
     bool ready = false;
 while (!ready)
@@ -71,36 +113,36 @@ while (!ready)
 static void dsp_write(uint base_address, BYTE data)
 {
     wait_for_ready_for_command(base_address);
-    outp(base_address + 0x0C, data);    // 0x0C is write register
+    outp(base_address + DSP_WRITE, data);    // 0x0C is write register
 }
 
 static BYTE dsp_read(uint base_address)
 {
     wait_for_ready_for_read(base_address);
-    return inp(base_address + 0x0A);
+    return inp(base_address + DSP_READ);
 }
 
 void play_direct_mode(uint base_address, BYTE sample)
 {
-    dsp_write(base_address, 0x10);  // Command 0x10 is 8-bit direct mode single byte digitized sound output
+    dsp_write(base_address, DSP_PLAY_DIRECT);  // Command 0x10 is 8-bit direct mode single byte digitized sound output
     dsp_write(base_address, sample);
 }
 
 void reset(uint base_address)
 {
-    outp(base_address + 0x06, 1);  // Write 1 to DSP reset port (2x6h)
+    outp(base_address + DSP_RESET, 1);  // Write 1 to DSP reset port (2x6h)
     delay(1);   // DSP might take several hundred us to initialise
-    outp(base_address + 0x06, 0);  // Clear the DSP reset
+    outp(base_address + DSP_RESET, 0);  // Clear the DSP reset
 
 }
 
 bool detect_hardware(uint base_address)
 {
-    BYTE status = inp(base_address + 0x0E); // 2xEh is read buffer status
+    BYTE status = inp(base_address + DSP_READ_STATUS); // 2xEh is read buffer status
     
     if (status & 0x80) // Check top bit
     {
-        BYTE data = inp(base_address + 0x0A); // 2xAh is read data port
+        BYTE data = inp(base_address + DSP_READ); // 2xAh is read data port
         // printf("Data: %0x\n", data);
         
         if (data == 0xAA)
@@ -129,6 +171,43 @@ bool detect_with_retries(uint base_address)
     return true;
 }
 
+// Allocate a block of memory that doesn't cross a page boundary.
+void far *far_malloc_page(unsigned long nbytes)
+{
+        void far *start;
+        void far *temp = NULL;
+        unsigned int page_offset;
+        // Find out where the next available memory is being allocated.
+        start = _fmalloc(1);
+        if (start == NULL) {
+                return NULL;
+        }
+
+        page_offset = LINEAR_ADDRESS(start);
+       
+        // If we wouldn't have enough room for the buffer in the current
+        // page, allocate a temporary buffer to fill up that space, so
+        // that our real buffer will start at the beginning of the next
+        // page. 
+        if ((unsigned long)page_offset + nbytes - 1 > 0xFFFF) {
+                temp = _fmalloc(0xFFFF - page_offset + 1);
+                if (temp == NULL) {
+                        return NULL;
+                }
+        }
+
+        // Don't need the temporary buffer anymore. 
+        _ffree(start);
+
+        // Allocate the real buffer.
+        start = _fmalloc(nbytes);
+        page_offset = LINEAR_ADDRESS(start);
+        if (temp != NULL) {
+                _ffree(temp);
+        }
+        return start;
+}
+
 BYTE far* read_wav_data(char * filename)
 {
     // Note in this routine we use a far pointer to the data
@@ -141,7 +220,7 @@ BYTE far* read_wav_data(char * filename)
     _dos_open(filename, O_RDONLY, &handle);
     lseek(handle, 40, SEEK_SET);    // Skip to audio length (offset 40 bytes )
     
-    unsigned long audio_length_bytes;
+    unsigned long audio_length_bytes = 4000;
     _dos_read(handle, &audio_length_bytes,  4, &bytes_read);
 
     // Now we know how much data there is we can allocate memory
@@ -207,7 +286,7 @@ bool sb_init(uint *base_address, BYTE* irq, BYTE* dma)
 
 void __interrupt __far sb_read (void)
 {
-    printf("Got interrupt");
+    interrupt_detected = 1;
     
     // Send the End Of Interrupt command to signal we are done with the ISR
     // Port 0x20 is the Master Programmable Interrupt Controller, the value 0x20 is the non-specific End Of Interrupt (EOI) 
@@ -230,11 +309,13 @@ void setup_isr(BYTE irq)
 void setup_dma(BYTE dma_channel, BYTE far * data, uint count)
 {
     
+    outp(DMA_MASK, DMA_MASK_SET | dma_channel);   // Mask channel while we are in the process of changing the settings
     
-    outp(0x0A, 0x05);   // Mask channel 1 while we are in the process of changing the settings
+    outp(DMA_CLEAR, 0);      //Clear the byte-pointer flip-flop (not really sure what this does yet!)
     
-    outp(0x0C, 0);      //Clear the byte-pointer flip-flop (not really sure what this does yet!)
-    
+    BYTE mode = DMA_MODE_SINGLE | DMA_MODE_READ | dma_channel; // Use the channel specified 
+    outp(DMA_MODE, mode );   
+
     // The DMA controller needs two pieces of information
     // The page in which the buffer resides (each page is 64 Kb and is non-overlapping)
     // Page 0x00:  0x000000–0x00FFFF
@@ -245,19 +326,14 @@ void setup_dma(BYTE dma_channel, BYTE far * data, uint count)
     // Note this is not (necessarily) the same as the offset in the far pointer,
     // as the segments overlap!
     
-    // Start by calculating the physical address of the far pointer
-    unsigned long data_physical_addr = ((unsigned long)FP_SEG(data) << 4) + FP_OFF(data);
-    printf("Physical address: 0x%lX\n", data_physical_addr );
-
-    uint dma_offset = data_physical_addr & 0xFFFF;  // The lower two bytes are the offset
-    BYTE page = (data_physical_addr >> 16) & 0xFF;  // The page is bits 16--23 of the physical address
-
-    // Now send these to the correct channel of the DMA controller
-    // Start with the offset, 0x02 is the base address register of channel 1
-    BYTE dma_start_address_register = 0x02 * dma_channel;
-    outp(dma_start_address_register, dma_offset &0xFF);           // Channel x Lower byte first
-    outp(dma_start_address_register, (dma_offset >> 8) &0xFF);   // Channel x Upper byte first
-
+    // Start by calculating the linear address of the far pointer
+    unsigned long data_linear_addr = LINEAR_ADDRESS(data);
+    
+    // Now send the offset to the correct channel of the DMA controller
+    // The offset is the two lower bytes of the physical address
+    outp(DMA_ADDRESS(dma_channel), LOW(data_linear_addr));    // First send channel x offset lower byte
+    outp(DMA_ADDRESS(dma_channel), HIGH(data_linear_addr));   // Then second channel x offset upper byte
+    
     // The register mapping for channel to page address register is a bit weird, there is no pattern
     // For now just handling the cases of DMA = 1 and 3 
     BYTE dma_page_address_register = 0x83;  // Default for Channel 1
@@ -265,68 +341,61 @@ void setup_dma(BYTE dma_channel, BYTE far * data, uint count)
     {
         dma_page_address_register = 0x82;
     }
-
-    // Then send the page to channel's page register
-    outp(dma_page_address_register, (data_physical_addr >> 16) & 0xFF );
-
-    outp(0x0C, 0);      //Clear the byte-pointer flip-flop again (not really sure what this does yet!)
-
-    // Now send the count -1
-    BYTE dma_count_address_register = 0x02 * dma_channel + 1;
-    outp(dma_count_address_register, (count - 1) & 0xFF );    // Send the lower byte of the count
-    outp(dma_count_address_register, ((count - 1) >> 8) & 0xFF );    // Send the upper byte of the count
-
-    // Now setup the mode
-    // Memory --> Device (write), single transfer
-    // 0x45 = 1000101
-    //       76543210
-    // lowest 2 bits are the channel (0b01 --> channel 1)  
-    // next two bits are transfer type: 0b01 --> periph is reading from memory  
-    // Bit 4 is auto
-    // Bit 5 is DOWN which automatically reverses the memory order
-    // Bit 7, 6 is MODE set to 0b01 for single DMA transfer
     
-    BYTE mode = 0x44 | dma_channel; // Use the channel specified 
-    outp(0x0B, 0x44 );   
+    // Then send the page to channel's page register
+    BYTE page = LOW(PAGE(data_linear_addr));  // The page is bits 16--23 of the physical address
+    outp(dma_page_address_register, page);
 
-    outp(0x0A, dma_channel); // Enable the specified
+    // Now send the length -1
+    outp(DMA_LENGTH(dma_channel), LOW(count - 1));    // Send the lower byte of the count
+    outp(DMA_LENGTH(dma_channel), HIGH(count - 1));    // Send the upper byte of the count
+
+    outp(DMA_MASK, dma_channel); // Enable the specified
 
 }
 
 void sb_set_sample_rate(uint base_address, uint sample_rate_hz)
 {
-    outp(base_address + 0x0C, 0x40);    //
+    dsp_write(base_address, DSP_SET_TIME_CONSTANT);    // Command 0x40 is Set digitized sound transfer Time Constant
     
+    // Time Constant is the sampling rate representation used by the DSP. It is calculated as:
     // Time Constant = 65536 - (256 000 000/(channels * sampling rate))
     uint time_constant = 65536 - (unsigned long) (256000000/(1 * sample_rate_hz));  // Mono, so channels = 1
-    outp(base_address + 0x0C, (time_constant >> 8)&0xFF);  // Only the high byte is sent
+
+    BYTE upper_byte = HIGH(time_constant);
+    printf("Time constant upper byte: %x\n", upper_byte);
+
+    dsp_write(base_address, upper_byte);  // Only the high byte is sent
 }
 
 void sb_start_dma_playback(uint base_address, uint length)
 {
-    outp(base_address + 0x0C, 0x14);    //0x14 = 8-bit PCM output
-    outp(base_address + 0x0C, length&0xFF); // Length low byte
-    outp(base_address + 0x0C, (length >>8) &0xFF); // Length high byte
+    dsp_write(base_address, 0xD1);    // Turn on the speaker
+    
+    dsp_write(base_address, 0x14);    //0x14 = 8-bit PCM output
+    dsp_write(base_address, LOW(length)); // Length low byte
+    dsp_write(base_address, HIGH(length)); // Length high byte
 }
 
 
 void sb_play_wav_using_dma(uint base_address, BYTE irq, BYTE dma, char *filename)
 {
-    uint sampling_frequency = 8000;
     printf("Playing using DMA\n");
+    interrupt_detected = 0;
 
     unsigned long audio_length_samples, sample_rate_hz;
 
     read_wav_header(filename, &audio_length_samples, &sample_rate_hz);
 
-    BYTE* far wave_data = read_wav_data(filename);
+    BYTE far* wave_data = read_wav_data(filename);
 
     setup_isr(irq);
-    setup_dma(dma, wave_data, audio_length_samples);
+    setup_dma(dma, wave_data, 4000);
     sb_set_sample_rate(base_address, sample_rate_hz);
     sb_start_dma_playback(base_address, audio_length_samples);
 
     delay(2000);
+    printf("Interrupt Detected: %d", interrupt_detected);
 
     _ffree(wave_data);  // wave_data is a far pointer, so cannot just free it with free()
 }
