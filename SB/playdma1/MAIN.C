@@ -17,6 +17,8 @@
 typedef unsigned char BYTE;
 typedef unsigned int uint;
 
+#define PIC0_MASK_REG 0x21
+
 // Sound Blaster DSP I/O port offsets
 #define DSP_RESET 0x6
 #define DSP_READ 0xA
@@ -37,6 +39,10 @@ typedef unsigned int uint;
 #define HIGH(val) ((val) >> 8)
 #define LOW(val) ((val) & 0xFF)
 
+// Macros calculate the linear address and page of a far pointer.
+#define LINEAR_ADDRESS(val) (((unsigned long)FP_SEG(val) << 4) + (unsigned long)FP_OFF(val))
+#define PAGE(val) (LINEAR_ADDRESS(val) >> 16)
+
 // DMA controller registers and register bits.
 #define DMA_MASK 0x0A
 #define DMA_MASK_SET 0x04
@@ -51,10 +57,6 @@ typedef unsigned int uint;
 // DMA controller macros to calculate address and length for a channel.
 #define DMA_ADDRESS(channel) ((channel) * 2)
 #define DMA_LENGTH(channel) ((channel) * 2 + 1)
-
-// Macros calculate the linear address and page of a far pointer.
-#define LINEAR_ADDRESS(val) (((unsigned long)FP_SEG(val) << 4) + (unsigned long)FP_OFF(val))
-#define PAGE(val) (LINEAR_ADDRESS(val) >> 16)
 
 // Flag set by interrupt service routine when interrupt gets handled.
 volatile int interrupt_detected;
@@ -94,8 +96,6 @@ static void wait_for_ready_for_command(uint base_address)
         uint status = inp(write_buffer_status_address);
         ready = !(status & 0x80);   // Wait for status bit to be cleared
     }
-    
-    // printf("Ready for command\n");
 }
 
 void wait_for_ready_for_read(uint base_address)
@@ -103,11 +103,11 @@ void wait_for_ready_for_read(uint base_address)
     uint read_buffer_status_address = base_address + DSP_READ_STATUS;
     
     bool ready = false;
-while (!ready)
-{
-    uint status = inp(read_buffer_status_address);
-    ready = (status & 0x80);   // Wait for status bit to be set
-} 
+    while (!ready)
+    {
+        uint status = inp(read_buffer_status_address);
+        ready = (status & 0x80);   // Wait for status bit to be set
+    } 
 }
 
 static void dsp_write(uint base_address, BYTE data)
@@ -171,41 +171,68 @@ bool detect_with_retries(uint base_address)
     return true;
 }
 
-// Allocate a block of memory that doesn't cross a page boundary.
-void far *far_malloc_page(unsigned long nbytes)
+// Allocate a block of memory that doesn't cross a DMA page boundary.
+void far *far_malloc_single_dma_page(unsigned long nbytes)
 {
-        void far *start;
+        void far *start = NULL;
         void far *temp = NULL;
-        unsigned int page_offset;
-        // Find out where the next available memory is being allocated.
+        void far *start_big_enough = NULL;
+
+        unsigned long linear_address;
+        unsigned int offset;
+
+        // Allocate a single byte to find out where the next available memory is being allocated.
         start = _fmalloc(1);
         if (start == NULL) {
                 return NULL;
         }
 
-        page_offset = LINEAR_ADDRESS(start);
+        linear_address = LINEAR_ADDRESS(start);
+        
+        offset = linear_address & 0xFFFF;
+
+        // printf("Requested length %ld\n", nbytes);
+        // printf("Linear address 0x%lx\n", LINEAR_ADDRESS(start));
+        // printf("Offset 0x%x\n", offset);
        
         // If we wouldn't have enough room for the buffer in the current
         // page, allocate a temporary buffer to fill up that space, so
         // that our real buffer will start at the beginning of the next
         // page. 
-        if ((unsigned long)page_offset + nbytes - 1 > 0xFFFF) {
-                temp = _fmalloc(0xFFFF - page_offset + 1);
-                if (temp == NULL) {
-                        return NULL;
+        
+        signed long space_remaining_in_page = 0xFFFF - ((signed long)offset);
+
+        if (nbytes > space_remaining_in_page)
+        {
+                // printf("Not enough space! Asked for %lu, only have %li left in this page\n", nbytes, space_remaining_in_page);
+                uint fill_size = 0xFFFF - offset + 1;
+                // printf("Temp buffer: %d bytes\n", fill_size);
+                temp = _fmalloc(fill_size);  // Allocate the temp buffer, big enough to take it over the page boundary
+                if (temp == NULL)
+                {
+                    printf("far_malloc_page: Could not allocate temp buffer\n");    
+                    return NULL;
                 }
         }
+        else {
+                // printf("Enough space! Asked for %lu, have %li left in this page\n", nbytes, space_remaining_in_page);
 
-        // Don't need the temporary buffer anymore. 
+        }
+
+        // Allocate the real buffer. Note this does not actually guarantee there is enough space
+        // But it gives us a fighting chance, and is good enough for this throwaway code
+
+        start_big_enough = _fmalloc(nbytes);
+        // printf("new buffer Linear Address: 0x%lx\n", LINEAR_ADDRESS(start_big_enough));
+
+        // Don't need the temporary buffers anymore. 
         _ffree(start);
 
-        // Allocate the real buffer.
-        start = _fmalloc(nbytes);
-        page_offset = LINEAR_ADDRESS(start);
         if (temp != NULL) {
-                _ffree(temp);
+            _ffree(temp);
         }
-        return start;
+
+        return start_big_enough;
 }
 
 BYTE far* read_wav_data(char * filename)
@@ -224,7 +251,10 @@ BYTE far* read_wav_data(char * filename)
     _dos_read(handle, &audio_length_bytes,  4, &bytes_read);
 
     // Now we know how much data there is we can allocate memory
-    BYTE far *buffer = _fmalloc(audio_length_bytes);    // Note this could fail, should probaby be more careful with the error handling here
+    BYTE far *buffer = far_malloc_single_dma_page(audio_length_bytes);    // Note this could fail, should probaby be more careful with the error handling here
+    
+    // printf("Wave data address: 0x%lx\n", LINEAR_ADDRESS(buffer));
+    
     // And then read the rest of the data, it starts immediately after the length
     _dos_read(handle, buffer,  audio_length_bytes, &bytes_read);
 
@@ -303,12 +333,21 @@ void setup_isr(BYTE irq)
     // 0x09 = IRQ 1 (keyboard)
     // etc
     // 0x0F = IRQ 7 (typical for the SB)
+
+    BYTE IntVectorNum, IRQMaskNew;
+
+    unsigned short IRQMaskSave0 = inp(PIC0_MASK_REG); 
+
+    // Set new IRQ mask for IRQs 0 to 7.
+    IRQMaskNew = ~(((BYTE) 0x0001) << irq);
+
+    outp(PIC0_MASK_REG, IRQMaskSave0 & IRQMaskNew);
+
     _dos_setvect(irq + 8, sb_read);      // Set our new ISR   
 }
 
 void setup_dma(BYTE dma_channel, BYTE far * data, uint count)
 {
-    
     outp(DMA_MASK, DMA_MASK_SET | dma_channel);   // Mask channel while we are in the process of changing the settings
     
     outp(DMA_CLEAR, 0);      //Clear the byte-pointer flip-flop (not really sure what this does yet!)
@@ -343,10 +382,12 @@ void setup_dma(BYTE dma_channel, BYTE far * data, uint count)
     }
     
     // Then send the page to channel's page register
-    BYTE page = LOW(PAGE(data_linear_addr));  // The page is bits 16--23 of the physical address
+    BYTE page = LOW(PAGE(data));  // The page is bits 16--23 of the physical address
     outp(dma_page_address_register, page);
 
-    // Now send the length -1
+    // Now send the length. Note the DMA convention is that we send the length -1
+    // Because the value in the register is the number of transfers remaining
+    // AFTER the first one
     outp(DMA_LENGTH(dma_channel), LOW(count - 1));    // Send the lower byte of the count
     outp(DMA_LENGTH(dma_channel), HIGH(count - 1));    // Send the upper byte of the count
 
@@ -363,7 +404,6 @@ void sb_set_sample_rate(uint base_address, uint sample_rate_hz)
     uint time_constant = 65536 - (unsigned long) (256000000/(1 * sample_rate_hz));  // Mono, so channels = 1
 
     BYTE upper_byte = HIGH(time_constant);
-    printf("Time constant upper byte: %x\n", upper_byte);
 
     dsp_write(base_address, upper_byte);  // Only the high byte is sent
 }
@@ -373,8 +413,15 @@ void sb_start_dma_playback(uint base_address, uint length)
     dsp_write(base_address, 0xD1);    // Turn on the speaker
     
     dsp_write(base_address, 0x14);    //0x14 = 8-bit PCM output
-    dsp_write(base_address, LOW(length)); // Length low byte
-    dsp_write(base_address, HIGH(length)); // Length high byte
+    
+    // Now send the length. Note the DMA convention is that we send the count -1
+    // Because the value in the register is the number of transfers remaining
+    // AFTER the first one
+
+    dsp_write(base_address, LOW(length-1)); // Length-1 low byte
+    dsp_write(base_address, HIGH(length-1)); // Length-1 high byte
+
+    
 }
 
 
@@ -390,12 +437,18 @@ void sb_play_wav_using_dma(uint base_address, BYTE irq, BYTE dma, char *filename
     BYTE far* wave_data = read_wav_data(filename);
 
     setup_isr(irq);
-    setup_dma(dma, wave_data, 4000);
+    setup_dma(dma, wave_data, audio_length_samples);
     sb_set_sample_rate(base_address, sample_rate_hz);
     sb_start_dma_playback(base_address, audio_length_samples);
 
-    delay(2000);
-    printf("Interrupt Detected: %d", interrupt_detected);
+    // Loop until playback is finished
+    // interrupt_detected variable is set in the ISR
+    while (interrupt_detected == 0)
+    {
+        delay(100);
+    }
+    
+    printf("Playback finished.");
 
     _ffree(wave_data);  // wave_data is a far pointer, so cannot just free it with free()
 }
