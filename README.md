@@ -1,6 +1,6 @@
 # DOS experiments
 
-I'm learning DOS programming, mostly from PC Intern. Each folder is a separate experiment.
+I'm learning DOS programming. Each folder is a separate experiment.
 This repo is just for real-mode DOS; I'll have a separate one for protected mode.
 
 ## Examples
