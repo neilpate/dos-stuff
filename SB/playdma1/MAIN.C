@@ -1,6 +1,7 @@
-// Simple Soundblaster routine to play a sin wave using direct sample write
-// Uses the PIT to get accurate timing
-// Two methods are implemented, one doing the sin calculation for every sample and the other using a premade sine table
+// Simple Soundblaster routine to play a wav file using DMA
+// Because the Soundblaster is responsible for the timing we don't need to mess with the PIT
+// The main complication in DMA playback is that the buffer we store the samples in CANNOT cross a DMA page boundary
+// In this example we set up a big enough buffer for the whole wav file
 
 #include <DOS.H>
 #include <dos.h>
@@ -59,7 +60,7 @@ typedef unsigned int uint;
 #define DMA_LENGTH(channel) ((channel) * 2 + 1)
 
 // Flag set by interrupt service routine when interrupt gets handled.
-volatile int interrupt_detected;
+volatile int playback_finished;
 
 static int parse_blaster(uint *base_address, BYTE* irq, BYTE* dma)
 {
@@ -316,7 +317,7 @@ bool sb_init(uint *base_address, BYTE* irq, BYTE* dma)
 
 void __interrupt __far sb_read (void)
 {
-    interrupt_detected = 1;
+    playback_finished = 1;
     
     // Send the End Of Interrupt command to signal we are done with the ISR
     // Port 0x20 is the Master Programmable Interrupt Controller, the value 0x20 is the non-specific End Of Interrupt (EOI) 
@@ -408,7 +409,7 @@ void sb_set_sample_rate(uint base_address, uint sample_rate_hz)
     dsp_write(base_address, upper_byte);  // Only the high byte is sent
 }
 
-void sb_start_dma_playback(uint base_address, uint length)
+void sb_start_dma_auto_initialised_playback(uint base_address, uint length)
 {
     dsp_write(base_address, 0xD1);    // Turn on the speaker
     
@@ -428,7 +429,7 @@ void sb_start_dma_playback(uint base_address, uint length)
 void sb_play_wav_using_dma(uint base_address, BYTE irq, BYTE dma, char *filename)
 {
     printf("Playing using DMA\n");
-    interrupt_detected = 0;
+    playback_finished = 0;
 
     unsigned long audio_length_samples, sample_rate_hz;
 
@@ -439,11 +440,11 @@ void sb_play_wav_using_dma(uint base_address, BYTE irq, BYTE dma, char *filename
     setup_isr(irq);
     setup_dma(dma, wave_data, audio_length_samples);
     sb_set_sample_rate(base_address, sample_rate_hz);
-    sb_start_dma_playback(base_address, audio_length_samples);
+    sb_start_dma_auto_initialised_playback(base_address, audio_length_samples);
 
     // Loop until playback is finished
     // interrupt_detected variable is set in the ISR
-    while (interrupt_detected == 0)
+    while (playback_finished == 0)
     {
         delay(100);
     }
