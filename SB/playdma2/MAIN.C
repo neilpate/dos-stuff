@@ -26,6 +26,7 @@ typedef unsigned int uint;
 #define DSP_WRITE 0xC
 #define DSP_WRITE_STATUS 0xC
 #define DSP_READ_STATUS 0xE
+#define DSP_8_BIT_INTERRUPT_STATUS 0xE
 
 // Sound Blaster DSP commands.
 #define DSP_PLAY_DIRECT 0x10
@@ -339,7 +340,7 @@ void __interrupt __far sb_read (void)
     // ping pong starts true
     // Initially the buffer had both halves populated
 
-    inp(global_base_address + 0x0E);  // Perform a status read to acknowledge the interrupt
+    inp(global_base_address + DSP_8_BIT_INTERRUPT_STATUS);  // Perform a read of the 8-bit interrupt status port to acknowledge the interrupt
 
     BYTE far * fill_start;
     if (ping_pong)
@@ -437,7 +438,7 @@ void setup_dma(BYTE dma_channel, BYTE far * data, uint count)
 
 }
 
-void sb_set_sample_rate(uint base_address, uint sample_rate_hz)
+void sb_set_time_constant(uint base_address, uint sample_rate_hz)
 {
     dsp_write(base_address, DSP_SET_TIME_CONSTANT);    // Command 0x40 is Set digitized sound transfer Time Constant
     
@@ -450,7 +451,7 @@ void sb_set_sample_rate(uint base_address, uint sample_rate_hz)
     dsp_write(base_address, upper_byte);  // Only the high byte is sent
 }
 
-void sb_start_dma_auto_initialised_playback(uint base_address, uint block_size)
+void sb_start_8bit_dma_auto_initialised_playback(uint base_address, uint block_size)
 {
     dsp_write(base_address, 0xD1);    // Turn on the speaker
     
@@ -485,8 +486,8 @@ void sb_play_wav_using_dma(uint base_address, BYTE irq, BYTE dma, char *filename
     setup_isr(irq);
     setup_dma(dma, dma_buffer, DMA_CHUNK_LENGTH * 2);
     populate_dma_buffer(DMA_CHUNK_LENGTH * 2);
-    sb_set_sample_rate(base_address, sample_rate_hz);
-    sb_start_dma_auto_initialised_playback(base_address, DMA_CHUNK_LENGTH);
+    sb_set_time_constant(base_address, sample_rate_hz);
+    sb_start_8bit_dma_auto_initialised_playback(base_address, DMA_CHUNK_LENGTH);
 
     
     uint total_chunks_to_play =   audio_length_samples / DMA_CHUNK_LENGTH;  // The DMA continues forever, so we need some way of tracking when playback is done

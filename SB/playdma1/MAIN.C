@@ -409,7 +409,7 @@ void sb_set_sample_rate(uint base_address, uint sample_rate_hz)
     dsp_write(base_address, upper_byte);  // Only the high byte is sent
 }
 
-void sb_start_dma_auto_initialised_playback(uint base_address, uint length)
+void sb_start_8bit_dma_auto_initialised_playback(uint base_address, uint length)
 {
     dsp_write(base_address, 0xD1);    // Turn on the speaker
     
@@ -440,7 +440,7 @@ void sb_play_wav_using_dma(uint base_address, BYTE irq, BYTE dma, char *filename
     setup_isr(irq);
     setup_dma(dma, wave_data, audio_length_samples);
     sb_set_sample_rate(base_address, sample_rate_hz);
-    sb_start_dma_auto_initialised_playback(base_address, audio_length_samples);
+    sb_start_8bit_dma_auto_initialised_playback(base_address, audio_length_samples);
 
     // Loop until playback is finished
     // interrupt_detected variable is set in the ISR
