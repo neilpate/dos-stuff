@@ -1,6 +1,28 @@
 # DOS experiments
 
 I'm learning DOS programming, mostly from PC Intern. Each folder is a separate experiment.
+This repo is just for real-mode DOS; I'll have a separate one for protected mode.
+
+## Examples
+
+Here's what I've been playing with so far:
+
+| Example | What it does |
+| --- | --- |
+| [BIOS-DOS/basic-io](./BIOS-DOS/basic-io) | Keyboard input, cursor positioning and setting VGA pixels using BIOS routines. |
+| [Console/colours](./Console/colours) | Playing with text mode colours and blinking characters. |
+| [ISR/timer](./ISR/timer) | A simple timer interrupt handler. |
+| [Mouse/callback](./Mouse/callback) | Handling mouse events with a callback. |
+| [Ports/test4](./Ports/test4) | Reading and writing I/O ports using VGA. |
+| [VGA/test2](./VGA/test2) | Testing how fast we can fill VGA memory. |
+| [VGA/test3](./VGA/test3) | Drawing some simple VGA lines. |
+| [SB/basic](./SB/basic) | Detecting the Sound Blaster and asking the DSP for its version. |
+| [SB/playdir1](./SB/playdir1) | A first go at playing sound with direct sample writes. Timing is tricky! |
+| [SB/playdir2](./SB/playdir2) | Playing a WAV file with direct writes, using the PIT for timing. |
+| [SB/playdir3](./SB/playdir3) | Playing a sine wave with direct writes and PIT timing. |
+| [SB/playdir4](./SB/playdir4) | Playing a sine wave using the timer interrupt instead of waiting for each sample. |
+| [SB/playdma1](./SB/playdma1) | Playing a WAV file with DMA using one buffer for the whole file. |
+| [SB/playdma2](./SB/playdma2) | Playing a WAV file with a smaller ping-pong DMA buffer. |
 
 ## Building
 
