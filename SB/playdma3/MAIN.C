@@ -338,7 +338,6 @@ BYTE huge* read_wav_data(char * filename)
         if (read_length == 0x10000)
         {
             // _dos_read takes a U16 for the length, so we have to do this in two reads
-            // printf("Full segment read\n");
             
             next_read_position = (BYTE far*) (buffer + location);
             // printf("1. Reading from: %lu\n", LINEAR_ADDRESS(next_read_position));
@@ -357,9 +356,9 @@ BYTE huge* read_wav_data(char * filename)
         {
             // Less than 0x10000, so we can do this in a single read
 
-            printf("2. Reading from: %lu\n", LINEAR_ADDRESS(next_read_position));
+            // printf("2. Reading from: %lu\n", LINEAR_ADDRESS(next_read_position));
             _dos_read(handle, next_read_position ,  read_length, &bytes_read);  // Everything 
-            printf("2. Bytes read %u\n", bytes_read);
+            // printf("2. Bytes read %u\n", bytes_read);
 
             location += bytes_read;
         }
@@ -511,20 +510,6 @@ void sb_set_sample_rate(uint sample_rate_hz)
     dsp_write(LOW(sample_rate_hz));  // Then the low byte is sent
 }
 
-// This is used with the 8-bit DMA transfer
-void sb_set_time_constant(uint sample_rate_hz)
-{
-    dsp_write(DSP_SET_TIME_CONSTANT);    // Command 0x40 is Set digitized sound transfer Time Constant
-    
-    // Time Constant is the sampling rate representation used by the DSP. It is calculated as:
-    // Time Constant = 65536 - (256 000 000/(channels * sampling rate))
-    uint time_constant = 65536 - (unsigned long) (256000000/(1 * sample_rate_hz));  // Mono, so channels = 1
-    
-    BYTE upper_byte = HIGH(time_constant);
-    
-    dsp_write(upper_byte);  // Only the high byte is sent
-}
-
 void sb_start_16bit_dma_auto_initialised_playback(uint block_size)
 {
     dsp_write(DSP_ENABLE_SPEAKER);    // Turn on the speaker
@@ -546,27 +531,7 @@ void sb_start_16bit_dma_auto_initialised_playback(uint block_size)
     
 }
 
-void sb_start_8bit_dma_auto_initialised_playback(uint block_size)
-{
-    dsp_write(0xD1);    // Turn on the speaker
-    
-    dsp_write(0x48);    //0x48 = DSP block transfer size
-    
-    // Now send the block size. Note the DMA convention is that we send the count -1
-    // Because the value in the register is the number of transfers remaining
-    // AFTER the first one
-    
-    dsp_write(LOW(block_size-1)); // Length-1 low byte
-    dsp_write(HIGH(block_size-1)); // Length-1 high byte
-    
-    dsp_write(0x1C);    //0x14 = 8-bit PCM output
-    
-}
-
-
-
-
-void __interrupt __far sb_read (void)
+void __interrupt __far play_isr (void)
 {
     // The basic idea is that we have a buffer twice the size of the DMA blocks
     // When a block has finished this interrup will fire off
@@ -628,25 +593,22 @@ void __interrupt __far sb_read (void)
 
 void setup_isr()
 {
-    // Nothing to actually do in this example as we will only have 1 chunk of data
-    // Normally this would be used to update the DMA controller to point to the next chunk
-    
     // The IRQ entries in the vector table start at 0x08
     // 0x08 = IRQ 0 (timer)
     // 0x09 = IRQ 1 (keyboard)
     // etc
     // 0x0F = IRQ 7 (typical for the SB)
     
-    BYTE IntVectorNum, IRQMaskNew;
+    BYTE IntVectorNum, new_irq_mask;
     
-    unsigned short IRQMaskSave0 = inp(PIC0_MASK_REG); 
+    unsigned short old_irq_mask = inp(PIC0_MASK_REG);
     
     // Set new IRQ mask for IRQs 0 to 7.
-    IRQMaskNew = ~(((BYTE) 0x0001) << irq);
+    new_irq_mask = ~(((BYTE) 0x0001) << irq);
     
-    outp(PIC0_MASK_REG, IRQMaskSave0 & IRQMaskNew);
+    outp(PIC0_MASK_REG, old_irq_mask & new_irq_mask);
     
-    _dos_setvect(irq + 8, sb_read);      // Set our new ISR   
+    _dos_setvect(irq + 8, play_isr);      // Set our new ISR
 }
 
 void sb_play_wav_using_dma(char *filename)
@@ -656,10 +618,12 @@ void sb_play_wav_using_dma(char *filename)
     read_wav_header(filename, &audio_length_bytes, &sample_rate_hz);
     
     wave_data = read_wav_data(filename);
-    if (check_file(filename) == false)
-    {
-        return;
-    }
+
+    // Just to check that the read was successful
+    // if (check_file(filename) == false)
+    // {
+    //     return;
+    // }
         
     dma_buffer = far_malloc_single_dma_page(DMA_BUFFER_LENGTH);  // Enough to hold two blocks
     printf("DMA buffer start address (absolute): %Fp\n", (void huge *) dma_buffer);
@@ -673,10 +637,6 @@ void sb_play_wav_using_dma(char *filename)
     sb_set_sample_rate(sample_rate_hz);
 
     sb_start_16bit_dma_auto_initialised_playback(DMA_BUFFER_LENGTH/4); // We want an interrupt every chunk 
-    
-    // sb_set_time_constant(sample_rate_hz);
-    // sb_start_8bit_dma_auto_initialised_playback(DMA_CHUNK_LENGTH);
-
   
     // The DMA continues forever, so we need some way of tracking when playback is done
     // We already count the chunks in the ISR, so we can just use this knowledge and stop when the total number of chunks has been reached

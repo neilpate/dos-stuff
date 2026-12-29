@@ -332,7 +332,7 @@ void populate_dma_buffer(unsigned int samples)
     _fmemcpy(dma_buffer, wave_data, samples);
 }
 
-void __interrupt __far sb_read (void)
+void __interrupt __far plsy_isr (void)
 {
     // The basic idea is that we have a buffer twice the size of the DMA chunks
     // When a chunk has finished this interrup will fire off
@@ -386,7 +386,7 @@ void setup_isr(BYTE irq)
 
     outp(PIC0_MASK_REG, IRQMaskSave0 & IRQMaskNew);
 
-    _dos_setvect(irq + 8, sb_read);      // Set our new ISR   
+    _dos_setvect(irq + 8, plsy_isr);      // Set our new ISR
 }
 
 void setup_dma(BYTE dma_channel, BYTE far * data, uint count)

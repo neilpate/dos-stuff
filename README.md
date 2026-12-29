@@ -23,6 +23,8 @@ Here's what I've been playing with so far:
 | [SB/playdir4](./SB/playdir4) | Playing a sine wave using the timer interrupt instead of waiting for each sample. |
 | [SB/playdma1](./SB/playdma1) | Playing a WAV file with DMA using one buffer for the whole file. |
 | [SB/playdma2](./SB/playdma2) | Playing a WAV file with a smaller ping-pong DMA buffer. |
+| [SB/playdma3](./SB/playdma3) | Playing 16-bit stereo WAV data with DMA and a ping-pong buffer. |
+| [SB/playdma4](./SB/playdma4) | Streaming 16-bit stereo WAV data from disk using DMA. |
 
 ## Building
 
