@@ -66,14 +66,10 @@ typedef unsigned int uint;
 
 #define DMA_CLEAR 0xD8
 
-// DMA controller macros to calculate address and length for a channel.
-// #define DMA_ADDRESS(channel) ((channel) * 2)
-// #define DMA_LENGTH(channel) ((channel) * 2 + 1)
-
 volatile bool ping_pong = true;
 volatile uint dma_chunks_written = 2; // The DMA buffer gets prepopulated with the first two chunks before we even start
 volatile BYTE far * dma_fill_pos;
-volatile BYTE far * next_read_position;
+volatile BYTE huge * next_read_position;
 
 BYTE huge * wave_data;  // Note here we are using a huge, as we need to go longer than a U16 can hold
 BYTE far * dma_buffer;
@@ -198,6 +194,47 @@ bool detect_with_retries()
     return true;
 }
 
+bool check_file(char * filename)
+{
+    // Idea is to open the wave file and loop through the data portion a byte at a time and compare to the copy we already have in memory
+    
+    unsigned int bytes_read; 
+    int handle;
+    
+    _dos_open(filename, O_RDONLY, &handle);
+    lseek(handle, 44, SEEK_SET);    // Skip to audio length (offset 40 bytes )
+    
+    // Determined experimentally. We can halloc a max of about 500000,
+    unsigned long audio_length_bytes = 400000;
+    
+    BYTE * sample_byte;
+
+    unsigned long num_errors = 0;
+    for (unsigned long i=0; i < audio_length_bytes; i++)
+    {
+        _dos_read(handle, sample_byte ,  1, &bytes_read);  // Everything 
+        BYTE memory_byte = wave_data[i];
+
+        if (*sample_byte != memory_byte)
+        {
+            printf("Bytes read: %u\n", bytes_read);
+            printf("i: %lu File %02x memory %02x\n",i,  *sample_byte, memory_byte);
+            num_errors++;
+            break;
+        }
+    }
+
+    printf("Check finished. Errors found: %lu\n", num_errors);
+
+
+
+    _dos_close(handle);
+
+    return num_errors == 0;
+    
+        
+}
+
 // Allocate a block of memory that doesn't cross a DMA page boundary.
 void far *far_malloc_single_dma_page(unsigned long nbytes)
 {
@@ -268,6 +305,8 @@ BYTE huge* read_wav_data(char * filename)
     // The normal c library cannot handle this, so we use the WATCOM routines (_dos_open, _dos_read etc)
     // We use _fmalloc which will search the heap for a segment with a large enough contiguous block
     
+    
+    
     unsigned int bytes_read; 
     int handle;
     
@@ -280,36 +319,37 @@ BYTE huge* read_wav_data(char * filename)
     BYTE huge *buffer = halloc(audio_length_bytes, 1);    // Note this could fail, should probaby be more careful with the error handling here
     
     if (buffer == NULL)
-        printf("halloc failed!");
+    printf("halloc failed!");
 
     printf("Wave data address halloc at: 0x%lx\n", LINEAR_ADDRESS((BYTE far*) buffer));
-    
-    bool finished = false;
 
+    bool finished = false;
+    
     unsigned long read_length = 0x10000 - FP_OFF((BYTE far*) buffer);
     uint count = 0;
-
+    
     unsigned long location = 0;
     BYTE far * next_read_position = (BYTE far*) (buffer + location);
     bytes_read = 0;
-    while (!finished)
+    
+    while (location < 450000)
     {
-
+        
         if (read_length == 0x10000)
         {
             // _dos_read takes a U16 for the length, so we have to do this in two reads
-            printf("Full segment read\n");
-
+            // printf("Full segment read\n");
+            
             next_read_position = (BYTE far*) (buffer + location);
-            printf("1. Reading from: %lu\n", LINEAR_ADDRESS(next_read_position));
+            // printf("1. Reading from: %lu\n", LINEAR_ADDRESS(next_read_position));
             _dos_read(handle, next_read_position ,  0xFFFF, &bytes_read);  // Everything 
-            printf("1. Bytes read %u\n", bytes_read);
+            // printf("1. Bytes read %u\n", bytes_read);
             location += bytes_read;
 
             next_read_position = (BYTE far*) (buffer + location);
-            printf("1. Reading from: %lu\n", LINEAR_ADDRESS(next_read_position));
+            // printf("1. Reading from: %lu\n", LINEAR_ADDRESS(next_read_position));
             _dos_read(handle, next_read_position ,  1, &bytes_read);  // Everything 
-            printf("1. Bytes read %u\n", bytes_read);
+            // printf("1. Bytes read %u\n", bytes_read);
             location++;
             
         }
@@ -330,8 +370,12 @@ BYTE huge* read_wav_data(char * filename)
 
         finished = count == 7;  // Determined experimentally. We can halloc a max of about 500000, so this is 7 reads of 65536
 
+        
     }
-
+    
+    buffer[400000] = 0x56;
+    // buffer[35000] = 0x57;
+    // printf("256000: %hhx\n", buffer[256000]);
     _dos_close(handle);
     
     return buffer;
@@ -389,6 +433,7 @@ bool sb_init()
     parse_blaster();
     reset();
     return detect_with_retries();
+
 }
 
 void populate_dma_buffer(unsigned int bytes)
@@ -545,9 +590,33 @@ void __interrupt __far sb_read (void)
     
     dma_fill_pos = fill_start;
     
-    next_read_position = (BYTE far *)(wave_data + (unsigned long)dma_chunks_written*DMA_BLOCK_LENGTH);
+    next_read_position = (wave_data + (unsigned long)dma_chunks_written*DMA_BLOCK_LENGTH);
 
-    _fmemcpy(fill_start,  (BYTE far *)next_read_position, DMA_BLOCK_LENGTH);
+    unsigned long offset = FP_OFF((BYTE far *)next_read_position);
+    unsigned long new_end_offset = offset + DMA_BLOCK_LENGTH;
+
+    // Check if we are about to try copy across a segment
+    if (new_end_offset > 0xFFFF){
+        // Have to split the copy in two as we cross the segment boundary
+        
+        uint upper_segment_bytes = new_end_offset - 0xFFFF -1 ;
+        uint lower_segment_bytes = 0xFFFF - offset +1;
+        
+        // First copy the portion that is in the current segment
+        _fmemcpy(fill_start,  (BYTE far *)next_read_position,  lower_segment_bytes);    // Casting to BYTE far * is safe here as we are sure no boundary is crossed
+
+        next_read_position += lower_segment_bytes;
+        // Then copy the bit that has gone into the next segment
+        _fmemcpy(fill_start+lower_segment_bytes,  (BYTE far *)next_read_position, upper_segment_bytes );    // Casting to BYTE far * is safe here as we are sure no boundary is crossed
+
+    }
+    else 
+    {
+        // Boundary is not crossed, copy the whole thing
+        _fmemcpy(fill_start,  (BYTE far *)next_read_position, DMA_BLOCK_LENGTH);    // Casting to BYTE far * is safe here as we are sure no boundary is crossed
+    
+    }
+
     dma_chunks_written++;
     
     ping_pong = !ping_pong;
@@ -582,13 +651,15 @@ void setup_isr()
 
 void sb_play_wav_using_dma(char *filename)
 {
-    printf("Playing using DMA\n");
-    
     unsigned long audio_length_bytes, sample_rate_hz;
     
     read_wav_header(filename, &audio_length_bytes, &sample_rate_hz);
     
     wave_data = read_wav_data(filename);
+    if (check_file(filename) == false)
+    {
+        return;
+    }
         
     dma_buffer = far_malloc_single_dma_page(DMA_BUFFER_LENGTH);  // Enough to hold two blocks
     printf("DMA buffer start address (absolute): %Fp\n", (void huge *) dma_buffer);
@@ -614,7 +685,7 @@ void sb_play_wav_using_dma(char *filename)
     // Loop until playback is finished
     while (dma_chunks_written <= 30)
     {
-        delay(50);
+        delay(100);
         printf("Ping-pong: %b Number of chunks: %d DMA fill pos: 0x%lx\n", ping_pong, dma_chunks_written, LINEAR_ADDRESS(dma_fill_pos) );
         printf("Wave read pos: %lu\n", LINEAR_ADDRESS(next_read_position) );
         
@@ -632,6 +703,8 @@ void sb_play_wav_using_dma(char *filename)
 
 int main() 
 {
+    
+    
     uint base_address;
     BYTE irq, dma;
     
