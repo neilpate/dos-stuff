@@ -1,5 +1,6 @@
 // Fairly advanced Soundblaster routine to stream a 16-bit stereo wave file from disk using DMA playback
 // Now we also move to 16-bit, high-rate stero playback
+// This example is actually a bit simpler than the previous one as we don't have to worry about all the huge pointer nonsense
 
 #include <DOS.H>
 #include <dos.h>
@@ -47,7 +48,6 @@ typedef unsigned int uint;
 // Macros calculate the linear address and page of a far pointer.
 #define LINEAR_ADDRESS(val) (((unsigned long)FP_SEG(val) << 4) + (unsigned long)FP_OFF(val))
 
-
 // DMA controller registers and register bits.
 // Note these are for the 16-bit DMA channels, so different from the previous example
 #define DMA_MASK 0xD4
@@ -62,16 +62,8 @@ typedef unsigned int uint;
 
 #define DMA_CLEAR 0xD8
 
-// DMA controller macros to calculate address and length for a channel.
-// #define DMA_ADDRESS(channel) ((channel) * 2)
-// #define DMA_LENGTH(channel) ((channel) * 2 + 1)
+volatile bool isr_happened = false;
 
-volatile bool ping_pong = true;
-volatile uint dma_chunks_written = 2; // The DMA buffer gets prepopulated with the first two chunks before we even start
-volatile BYTE far * dma_fill_pos;
-
-BYTE huge * wave_data;  // Note here we are using a huge, as we need to go longer than a U16 can hold
-BYTE far * dma_buffer;
 #define DMA_BLOCK_LENGTH (4410U*2U*2U)    // In this example this is 100 ms worth of audio data (44.1 kHz sample rate in the wave file)
                                     // x2x2 because its 2 bytes per sample and stereo
 #define DMA_BUFFER_LENGTH (DMA_BLOCK_LENGTH * 2)    // The DMA buffer contains two blocks
@@ -257,38 +249,14 @@ void far *far_malloc_single_dma_page(unsigned long nbytes)
         return start_big_enough;
 }
 
-BYTE huge* read_wav_data(char * filename)
+uint open_wav_file_for_streaming(char * filename, int * handle)
 {
-    // Note in this routine we use a far pointer to the data
-    // The normal c library cannot handle this, so we use the WATCOM routines (_dos_open, _dos_read etc)
-    // We use _fmalloc which will search the heap for a segment with a large enough contiguous block
+    // Open the file and store the handle
+    // Seek to the start of the wave data (44 bytes in)
+    uint open_result = _dos_open(filename, O_RDONLY, handle);
+    lseek(*handle, 44, SEEK_SET);    // Skip the 44-byte WAV header
 
-    unsigned int bytes_read;
-    int handle;
-
-    _dos_open(filename, O_RDONLY, &handle);
-    lseek(handle, 40, SEEK_SET);    // Skip to audio length (offset 40 bytes )
-
-    unsigned long audio_length_bytes = 4000;
-    _dos_read(handle, &audio_length_bytes,  4, &bytes_read);
-
-    // Now we know how much data there is we can allocate memory
-    // Note in this example we do not try allocate a DMA buffer for the whole wav file, so we dont care if the far malloc crosses a page boundary
-    // So we could just use the built in _fmalloc, but for reuasbility we will use our own in case
-    audio_length_bytes = 44100;
-
-    // BYTE far *buffer = far_malloc_single_dma_page(audio_length_bytes);    // Note this could fail, should probaby be more careful with the error handling here
-    BYTE far *buffer = _fmalloc(audio_length_bytes);    // Note this could fail, should probaby be more careful with the error handling here
-
-    printf("Wave data address: 0x%lx\n", LINEAR_ADDRESS(buffer));
-
-    // And then read the rest of the data, it starts immediately after the length
-    _dos_read(handle, buffer,  audio_length_bytes, &bytes_read);
-
-
-    _dos_close(handle);
-
-    return buffer;
+    return open_result;
 
 }
 
@@ -345,9 +313,12 @@ bool sb_init()
     return detect_with_retries();
 }
 
-void populate_dma_buffer(unsigned int bytes)
+void populate_dma_buffer(int wave_file_handle, BYTE far * destination)
 {
-    _fmemcpy(dma_buffer, wave_data, bytes);
+    // Load the first two blocks
+    unsigned int bytes_read;
+    _dos_read(wave_file_handle, destination,  DMA_BLOCK_LENGTH, &bytes_read);
+    _dos_read(wave_file_handle, destination + DMA_BLOCK_LENGTH, DMA_BLOCK_LENGTH, &bytes_read);
 }
 
 void setup_dma(BYTE far * data, uint buffer_length_words)
@@ -420,20 +391,6 @@ void sb_set_sample_rate(uint sample_rate_hz)
     dsp_write(LOW(sample_rate_hz));  // Then the low byte is sent
 }
 
-// This is used with the 8-bit DMA transfer
-void sb_set_time_constant(uint sample_rate_hz)
-{
-    dsp_write(DSP_SET_TIME_CONSTANT);    // Command 0x40 is Set digitized sound transfer Time Constant
-
-    // Time Constant is the sampling rate representation used by the DSP. It is calculated as:
-    // Time Constant = 65536 - (256 000 000/(channels * sampling rate))
-    uint time_constant = 65536 - (unsigned long) (256000000/(1 * sample_rate_hz));  // Mono, so channels = 1
-
-    BYTE upper_byte = HIGH(time_constant);
-
-    dsp_write(upper_byte);  // Only the high byte is sent
-}
-
 void sb_start_16bit_dma_auto_initialised_playback(uint block_size)
 {
     dsp_write(DSP_ENABLE_SPEAKER);    // Turn on the speaker
@@ -443,77 +400,31 @@ void sb_start_16bit_dma_auto_initialised_playback(uint block_size)
     BYTE mode = 0x30;   // 16-bit stereo signed PCM
     dsp_write(mode);    //0x48 = DSP block transfer size
 
-    // Now send the chunk size. Note the DMA convention is that we send the count -1
-    // Because the value in the register is the number of transfers remaining
-    // AFTER the first one
-
-    // According to the
-
-
-    dsp_write(LOW(block_size-1)); // Length-1 low byte
-    dsp_write(HIGH(block_size-1)); // Length-1 high byte
-
-}
-
-void sb_start_8bit_dma_auto_initialised_playback(uint block_size)
-{
-    dsp_write(0xD1);    // Turn on the speaker
-
-    dsp_write(0x48);    //0x48 = DSP block transfer size
-
     // Now send the block size. Note the DMA convention is that we send the count -1
     // Because the value in the register is the number of transfers remaining
-    // AFTER the first one
 
     dsp_write(LOW(block_size-1)); // Length-1 low byte
     dsp_write(HIGH(block_size-1)); // Length-1 high byte
 
-    dsp_write(0x1C);    //0x14 = 8-bit PCM output
-
 }
-
-
-
 
 void __interrupt __far sb_read (void)
 {
-    // The basic idea is that we have a buffer twice the size of the DMA blocks
-    // When a block has finished this interrup will fire off
-    // Then we can update the half of the buffer that was just played out (while the DMA is current playing out the next block)
-    // ping pong starts true
-    // Initially the buffer had both halves populated
+   // Keep the ISR nice and short, just acknowledge the interrup and signal to the main loop that it should process the next block
 
     inp(base_address + DSP_16_BIT_INTERRUPT_STATUS);  // Perform a read of the 16-bit interrupt status port to acknowledge the interrupt
 
-    BYTE far * fill_start;
-    if (ping_pong)
-    {
-        // lower half has just finished, so now refill that portion (i.e. start from the beginning)
-        fill_start = dma_buffer;
-    }
-    else
-    {
-        // top half just finished, so fill that instead (i.e. start to fill from the middle onwards)
-        fill_start = dma_buffer + DMA_BLOCK_LENGTH;
-    }
-
-    dma_fill_pos = fill_start;
-
-    _fmemcpy(fill_start, wave_data + dma_chunks_written*DMA_BLOCK_LENGTH, DMA_BLOCK_LENGTH);
-    dma_chunks_written++;
-
-    ping_pong = !ping_pong;
+    isr_happened = true;    // This is read continuously by the main loop. It is responsible for resetting it.
 
     // Send the End Of Interrupt command to signal we are done with the ISR
     // Port 0x20 is the Master Programmable Interrupt Controller, the value 0x20 is the non-specific End Of Interrupt (EOI)
     outp(0x20, 0x20);
+
+
 }
 
 void setup_isr()
 {
-    // Nothing to actually do in this example as we will only have 1 chunk of data
-    // Normally this would be used to update the DMA controller to point to the next chunk
-
     // The IRQ entries in the vector table start at 0x08
     // 0x08 = IRQ 0 (timer)
     // 0x09 = IRQ 1 (keyboard)
@@ -534,40 +445,58 @@ void setup_isr()
 
 void sb_play_wav_using_dma(char *filename)
 {
-    printf("Playing using DMA\n");
+    printf("Streaming using DMA\n");
+
 
     unsigned long audio_length_bytes, sample_rate_hz;
 
     read_wav_header(filename, &audio_length_bytes, &sample_rate_hz);
 
-    wave_data = read_wav_data(filename);
+    int wave_file_handle;
+    open_wav_file_for_streaming(filename, &wave_file_handle);
 
-    dma_buffer = far_malloc_single_dma_page(DMA_BUFFER_LENGTH);  // Enough to hold two blocks
-    printf("DMA buffer start address (absolute): %Fp\n", (void far *) dma_buffer);
+    BYTE far * dma_buffer = far_malloc_single_dma_page(DMA_BUFFER_LENGTH);  // Enough to hold two blocks
 
     setup_isr();
 
     setup_dma(dma_buffer, DMA_BUFFER_LENGTH/2);    // The whole buffer, but specified as words
 
-    populate_dma_buffer(DMA_BUFFER_LENGTH);  // The whole buffer
+    populate_dma_buffer(wave_file_handle, dma_buffer);  // The whole buffer
 
     sb_set_sample_rate(sample_rate_hz);
 
-    sb_start_16bit_dma_auto_initialised_playback(DMA_BUFFER_LENGTH/4); // We want an interrupt every chunk
-
-    // sb_set_time_constant(sample_rate_hz);
-    // sb_start_8bit_dma_auto_initialised_playback(DMA_CHUNK_LENGTH);
-
+    sb_start_16bit_dma_auto_initialised_playback(DMA_BUFFER_LENGTH/4); // We want an interrupt every block
 
     // The DMA continues forever, so we need some way of tracking when playback is done
-    // We already count the chunks in the ISR, so we can just use this knowledge and stop when the total number of chunks has been reached
+    // We count the blocks, so we can just use this knowledge and stop when the total number of blocks has been reached
     uint total_blocks_to_play =   audio_length_bytes /  DMA_BLOCK_LENGTH;
 
+    bool ping_pong = true;
+    uint dma_blocks_written = 2; // The DMA buffer gets prepopulated with the first two blocks before we even start
+
+    BYTE far * second_dma_block = dma_buffer + DMA_BLOCK_LENGTH;
+    BYTE far * dma_fill_pos;
+
     // Loop until playback is finished
-    while (dma_chunks_written <= total_blocks_to_play)
+    while (dma_blocks_written <= total_blocks_to_play)
     {
-        delay(100);
-        printf("Ping-pong: %b Number of chunks: %d DMA fill pos: 0x%lx\n", ping_pong, dma_chunks_written, LINEAR_ADDRESS(dma_fill_pos) );
+        if (isr_happened)
+        {
+            isr_happened = false;
+
+            // Pick either the first or second block to update.
+            // ping_pong starts true, so on the very first update (when the first half of the buffer has played), it should update the first block
+            dma_fill_pos = ping_pong ? dma_buffer : second_dma_block;
+
+            unsigned int bytes_read;
+            _dos_read(wave_file_handle, dma_fill_pos,  DMA_BLOCK_LENGTH, &bytes_read);
+
+            dma_blocks_written++;
+
+            ping_pong = !ping_pong;
+        }
+
+        delay(10);
 
         if (_kbhit())
         break;
@@ -577,16 +506,12 @@ void sb_play_wav_using_dma(char *filename)
     printf("Playback finished.");
 
     // Cleanup buffers
-    _ffree(wave_data);
     _ffree(dma_buffer);
+    _dos_close(wave_file_handle);
     }
 
 int main()
 {
-    uint base_address;
-    BYTE irq, dma;
-
-    // char* filename = "kingsv.wav";
     char* filename = "bachharp.wav";
 
     if (sb_init())

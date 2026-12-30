@@ -62,10 +62,10 @@ typedef unsigned int uint;
 #define DMA_LENGTH(channel) ((channel) * 2 + 1)
 
 volatile bool ping_pong = true;
-volatile uint dma_chunks_written = 2; // The DMA buffer gets prepopulated with the first two chunks before we even start
+volatile uint dma_blocks_written = 2; // The DMA buffer gets prepopulated with the first two chunks before we even start
 volatile BYTE far * dma_fill_pos;
 
-BYTE far * wave_data;
+BYTE far * wave_file;
 BYTE far * dma_buffer;
 #define DMA_CHUNK_LENGTH 400    // In this example this is 100 ms worth of audio data (4 kHz sample rate in the wave file)
 
@@ -245,7 +245,7 @@ void far *far_malloc_single_dma_page(unsigned long nbytes)
         return start_big_enough;
 }
 
-BYTE far* read_wav_data(char * filename)
+BYTE far* stream_wav_data(char * filename)
 {
     // Note in this routine we use a far pointer to the data
     // The normal c library cannot handle this, so we use the WATCOM routines (_dos_open, _dos_read etc)
@@ -329,7 +329,7 @@ bool sb_init(uint *base_address, BYTE* irq, BYTE* dma)
 
 void populate_dma_buffer(unsigned int samples)
 {
-    _fmemcpy(dma_buffer, wave_data, samples);
+    _fmemcpy(dma_buffer, wave_file, samples);
 }
 
 void __interrupt __far plsy_isr (void)
@@ -356,8 +356,8 @@ void __interrupt __far plsy_isr (void)
 
     dma_fill_pos = fill_start;
     
-    _fmemcpy(fill_start, wave_data + dma_chunks_written*DMA_CHUNK_LENGTH, DMA_CHUNK_LENGTH);
-    dma_chunks_written++;
+    _fmemcpy(fill_start, wave_file + dma_blocks_written*DMA_CHUNK_LENGTH, DMA_CHUNK_LENGTH);
+    dma_blocks_written++;
     
     ping_pong = !ping_pong;
 
@@ -368,9 +368,6 @@ void __interrupt __far plsy_isr (void)
 
 void setup_isr(BYTE irq)
 {
-    // Nothing to actually do in this example as we will only have 1 chunk of data
-    // Normally this would be used to update the DMA controller to point to the next chunk
-    
     // The IRQ entries in the vector table start at 0x08
     // 0x08 = IRQ 0 (timer)
     // 0x09 = IRQ 1 (keyboard)
@@ -479,7 +476,7 @@ void sb_play_wav_using_dma(uint base_address, BYTE irq, BYTE dma, char *filename
 
     read_wav_header(filename, &audio_length_samples, &sample_rate_hz);
 
-    wave_data = read_wav_data(filename);
+    wave_file = stream_wav_data(filename);
 
     dma_buffer = far_malloc_single_dma_page(DMA_CHUNK_LENGTH * 2);  // This is two seconds worth of data
     
@@ -494,10 +491,10 @@ void sb_play_wav_using_dma(uint base_address, BYTE irq, BYTE dma, char *filename
                                                                             // We already count the chunks in the ISR, so we can just use this knowledge
     
     // Loop until playback is finished
-    while (dma_chunks_written <= total_chunks_to_play)
+    while (dma_blocks_written <= total_chunks_to_play)
     {
         delay(100);
-        printf("Ping-pong: %b Number of chunks: %d DMA fill pos: %lx\n", ping_pong, dma_chunks_written, LINEAR_ADDRESS(dma_fill_pos) );
+        printf("Ping-pong: %b Number of chunks: %d DMA fill pos: %lx\n", ping_pong, dma_blocks_written, LINEAR_ADDRESS(dma_fill_pos) );
 
         if (_kbhit())
             break;
@@ -507,7 +504,7 @@ void sb_play_wav_using_dma(uint base_address, BYTE irq, BYTE dma, char *filename
     printf("Playback finished.");
 
     // Cleanup buffers
-    _ffree(wave_data);
+    _ffree(wave_file);
     _ffree(dma_buffer);
 }
 

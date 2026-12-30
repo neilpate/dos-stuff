@@ -67,11 +67,11 @@ typedef unsigned int uint;
 #define DMA_CLEAR 0xD8
 
 volatile bool ping_pong = true;
-volatile uint dma_chunks_written = 2; // The DMA buffer gets prepopulated with the first two chunks before we even start
+volatile uint dma_blocks_written = 2; // The DMA buffer gets prepopulated with the first two blocks before we even start
 volatile BYTE far * dma_fill_pos;
 volatile BYTE huge * next_read_position;
 
-BYTE huge * wave_data;  // Note here we are using a huge, as we need to go longer than a U16 can hold
+BYTE huge * wave_file_handle;  // Note here we are using a huge, as we need to go longer than a U16 can hold
 BYTE far * dma_buffer;
 #define DMA_BLOCK_LENGTH (4410U*2U*2U)    // In this example this is 100 ms worth of audio data (44.1 kHz sample rate in the wave file)
                                     // x2x2 because its 2 bytes per sample and stereo
@@ -213,7 +213,7 @@ bool check_file(char * filename)
     for (unsigned long i=0; i < audio_length_bytes; i++)
     {
         _dos_read(handle, sample_byte ,  1, &bytes_read);  // Everything 
-        BYTE memory_byte = wave_data[i];
+        BYTE memory_byte = wave_file_handle[i];
 
         if (*sample_byte != memory_byte)
         {
@@ -299,7 +299,7 @@ void far *far_malloc_single_dma_page(unsigned long nbytes)
         return start_big_enough;
 }
 
-BYTE huge* read_wav_data(char * filename)
+BYTE huge* stream_wav_data(char * filename)
 {
     // Note in this routine we use a far pointer to the data
     // The normal c library cannot handle this, so we use the WATCOM routines (_dos_open, _dos_read etc)
@@ -437,7 +437,7 @@ bool sb_init()
 
 void populate_dma_buffer(unsigned int bytes)
 {
-    _fmemcpy(dma_buffer, wave_data, bytes);
+    _fmemcpy(dma_buffer, wave_file_handle, bytes);
 }
 
 void setup_dma(BYTE far * data, uint buffer_length_words)
@@ -519,7 +519,7 @@ void sb_start_16bit_dma_auto_initialised_playback(uint block_size)
     BYTE mode = 0x30;   // 16-bit stereo signed PCM
     dsp_write(mode);    //0x48 = DSP block transfer size
     
-    // Now send the chunk size. Note the DMA convention is that we send the count -1
+    // Now send the block size. Note the DMA convention is that we send the count -1
     // Because the value in the register is the number of transfers remaining
     // AFTER the first one
     
@@ -555,7 +555,7 @@ void __interrupt __far play_isr (void)
     
     dma_fill_pos = fill_start;
     
-    next_read_position = (wave_data + (unsigned long)dma_chunks_written*DMA_BLOCK_LENGTH);
+    next_read_position = (wave_file_handle + (unsigned long)dma_blocks_written*DMA_BLOCK_LENGTH);
 
     unsigned long offset = FP_OFF((BYTE far *)next_read_position);
     unsigned long new_end_offset = offset + DMA_BLOCK_LENGTH;
@@ -582,7 +582,7 @@ void __interrupt __far play_isr (void)
     
     }
 
-    dma_chunks_written++;
+    dma_blocks_written++;
     
     ping_pong = !ping_pong;
     
@@ -617,7 +617,7 @@ void sb_play_wav_using_dma(char *filename)
     
     read_wav_header(filename, &audio_length_bytes, &sample_rate_hz);
     
-    wave_data = read_wav_data(filename);
+    wave_file_handle = stream_wav_data(filename);
 
     // Just to check that the read was successful
     // if (check_file(filename) == false)
@@ -636,17 +636,17 @@ void sb_play_wav_using_dma(char *filename)
     
     sb_set_sample_rate(sample_rate_hz);
 
-    sb_start_16bit_dma_auto_initialised_playback(DMA_BUFFER_LENGTH/4); // We want an interrupt every chunk 
+    sb_start_16bit_dma_auto_initialised_playback(DMA_BUFFER_LENGTH/4); // We want an interrupt every block
   
     // The DMA continues forever, so we need some way of tracking when playback is done
-    // We already count the chunks in the ISR, so we can just use this knowledge and stop when the total number of chunks has been reached
+    // We already count the blocks in the ISR, so we can just use this knowledge and stop when the total number of blocks has been reached
     uint total_blocks_to_play =   audio_length_bytes /  DMA_BLOCK_LENGTH;  
     
     // Loop until playback is finished
-    while (dma_chunks_written <= 30)
+    while (dma_blocks_written <= 30)
     {
         delay(100);
-        printf("Ping-pong: %b Number of chunks: %d DMA fill pos: 0x%lx\n", ping_pong, dma_chunks_written, LINEAR_ADDRESS(dma_fill_pos) );
+        printf("Ping-pong: %b Number of blocks: %d DMA fill pos: 0x%lx\n", ping_pong, dma_blocks_written, LINEAR_ADDRESS(dma_fill_pos) );
         printf("Wave read pos: %lu\n", LINEAR_ADDRESS(next_read_position) );
         
         if (_kbhit())
@@ -657,7 +657,7 @@ void sb_play_wav_using_dma(char *filename)
     printf("Playback finished.");
 
     // Cleanup buffers
-    hfree(wave_data);
+    hfree(wave_file_handle);
     _ffree(dma_buffer);
     }
 

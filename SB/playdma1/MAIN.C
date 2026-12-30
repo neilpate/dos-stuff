@@ -326,9 +326,6 @@ void __interrupt __far sb_read (void)
 
 void setup_isr(BYTE irq)
 {
-    // Nothing to actually do in this example as we will only have 1 chunk of data
-    // Normally this would be used to update the DMA controller to point to the next chunk
-    
     // The IRQ entries in the vector table start at 0x08
     // 0x08 = IRQ 0 (timer)
     // 0x09 = IRQ 1 (keyboard)
