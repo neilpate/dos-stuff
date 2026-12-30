@@ -17,6 +17,7 @@ Here's what I've been playing with so far:
 | [VGA/test2](./VGA/test2) | Testing how fast we can fill VGA memory. |
 | [VGA/test3](./VGA/test3) | Drawing some simple VGA lines. |
 | [SB/basic](./SB/basic) | Detecting the Sound Blaster and asking the DSP for its version. |
+| [SB/playopl1](./SB/playopl1) | Playing a sustained tone using the Sound Blaster's AdLib-compatible OPL synthesizer. |
 | [SB/playdir1](./SB/playdir1) | A first go at playing sound with direct sample writes. Timing is tricky! |
 | [SB/playdir2](./SB/playdir2) | Playing a WAV file with direct writes, using the PIT for timing. |
 | [SB/playdir3](./SB/playdir3) | Playing a sine wave with direct writes and PIT timing. |
